@@ -77,23 +77,22 @@ export const WatchlistScreen: React.FC<WatchlistScreenProps> = ({ onSelectShow, 
     const key = `${item.itemType || 'tv'}_${item.itemId}`;
     const isDeleting = deletingIds.has(key);
     return (
-      <SwipeableRow 
+      <SwipeableRow
         onDelete={() => handleRemove(item.itemId, item.itemType || 'tv')}
         isLoading={isDeleting}
       >
-        <View>
-          <TouchableOpacity
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              onSelectShow(item.itemId, item.itemType || 'tv');
-            }}
-            style={[styles.card, isDeleting && { opacity: 0.6 }]}
-            activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
-            disabled={isDeleting}
-            accessibilityRole="button"
-            accessibilityLabel={`${item.name}, ${(item.itemType || 'tv') === 'movie' ? 'Movie' : 'Series'}`}
-            accessibilityHint="Double tap to view details, swipe left to delete"
-          >
+        <TouchableOpacity
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            onSelectShow(item.itemId, item.itemType || 'tv');
+          }}
+          style={[styles.card, isDeleting && { opacity: 0.6 }]}
+          activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY_CARD}
+          disabled={isDeleting}
+          accessibilityRole="button"
+          accessibilityLabel={`${item.name}, ${(item.itemType || 'tv') === 'movie' ? 'Movie' : 'Series'}`}
+          accessibilityHint="Double tap to view details, swipe left to delete"
+        >
             <FadeImage
               source={tmdbService.getImageSource(item.posterPath)}
               style={styles.poster}
@@ -116,7 +115,6 @@ export const WatchlistScreen: React.FC<WatchlistScreenProps> = ({ onSelectShow, 
               </View>
             </View>
           </TouchableOpacity>
-        </View>
       </SwipeableRow>
     );
   }, [handleRemove, onSelectShow, deletingIds]);
@@ -168,8 +166,11 @@ export const WatchlistScreen: React.FC<WatchlistScreenProps> = ({ onSelectShow, 
               <TouchableOpacity
                 key={f}
                 style={[styles.filterTab, filter === f && styles.filterTabActive]}
-                onPress={() => setFilter(f)}
-                activeOpacity={0.7}
+                onPress={() => {
+                  if (filter !== f) Haptics.selectionAsync();
+                  setFilter(f);
+                }}
+                activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
                 accessibilityRole="button"
                 accessibilityLabel={`Filter by ${f === 'all' ? 'All' : f === 'tv' ? 'Shows' : 'Movies'}`}
                 accessibilityState={{ selected: filter === f }}
@@ -193,6 +194,12 @@ export const WatchlistScreen: React.FC<WatchlistScreenProps> = ({ onSelectShow, 
             keyExtractor={(item) => `${item.itemType || 'tv'}_${item.itemId}`}
             contentContainerStyle={styles.list}
             showsVerticalScrollIndicator={false}
+            // Card height (120) + list gap (SPACING.s = 8)
+            getItemLayout={(_, index) => ({ length: 128, offset: 128 * index, index })}
+            removeClippedSubviews
+            windowSize={9}
+            initialNumToRender={8}
+            maxToRenderPerBatch={8}
             refreshControl={
               <RefreshControl
                 refreshing={false}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useCallback } from 'react';
-import { Text, StyleSheet, Animated, Platform, TouchableOpacity } from 'react-native';
+import { Text, StyleSheet, Animated, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, FONTS, SPACING, BORDER_RADIUS } from '../constants/theme';
 
 export interface SnackbarConfig {
@@ -27,6 +28,7 @@ const BG_MAP = {
 };
 
 export const Snackbar: React.FC<SnackbarProps> = ({ config, onDismiss }) => {
+    const insets = useSafeAreaInsets();
     const translateY = useRef(new Animated.Value(80)).current;
     const opacity = useRef(new Animated.Value(0)).current;
     const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -64,9 +66,12 @@ export const Snackbar: React.FC<SnackbarProps> = ({ config, onDismiss }) => {
     const icon = ICON_MAP[type];
     const bg = BG_MAP[type];
 
+    // Sit above the tab bar: tab bar is ~56px of content + safe-area bottom
+    const bottomOffset = insets.bottom + 72;
+
     return (
         <Animated.View
-            style={[styles.container, { backgroundColor: bg, transform: [{ translateY }], opacity }]}
+            style={[styles.container, { bottom: bottomOffset, backgroundColor: bg, transform: [{ translateY }], opacity }]}
             pointerEvents="box-none"
         >
             <TouchableOpacity
@@ -84,13 +89,12 @@ export const Snackbar: React.FC<SnackbarProps> = ({ config, onDismiss }) => {
 const styles = StyleSheet.create({
     container: {
         position: 'absolute',
-        bottom: Platform.OS === 'android' ? 72 : 88,
         left: SPACING.m,
         right: SPACING.m,
         paddingHorizontal: SPACING.m,
         paddingVertical: SPACING.s,
         borderRadius: BORDER_RADIUS.m,
-        borderWidth: 1,
+        borderWidth: StyleSheet.hairlineWidth,
         borderColor: COLORS.white.alpha06,
         zIndex: 9999,
         elevation: 10,

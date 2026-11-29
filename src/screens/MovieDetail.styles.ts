@@ -1,4 +1,4 @@
-import { StyleSheet, Platform } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { COLORS, FONTS, SPACING, BORDER_RADIUS, LETTER_SPACING } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 
@@ -42,9 +42,10 @@ export const styles = StyleSheet.create({
   },
   backSafe: {
     position: 'absolute',
-    top: Platform.OS === 'android' ? 32 : 0,
+    top: 0,
     left: 0,
     right: 0,
+    zIndex: 10,
   },
   backButton: {
     margin: SPACING.m,
@@ -247,7 +248,7 @@ export const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    backgroundColor: COLORS.overlay.scrimLight,
   },
   trailerPlayButton: {
     width: 56,

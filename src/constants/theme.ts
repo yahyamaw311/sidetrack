@@ -47,9 +47,13 @@ export const COLORS = {
     dark: 'rgba(0, 0, 0, 0.85)',
     medium: 'rgba(7, 7, 11, 0.8)',
     light: 'rgba(25, 25, 35, 0.7)',
-    navBar: 'rgba(7, 7, 11, 0.94)',
+    // Fully opaque so content never shows through the tab bar
+    navBar: '#07070B',
     scrim: 'rgba(25, 25, 35, 0.8)',
+    scrimLight: 'rgba(0, 0, 0, 0.35)',
     providerBox: 'rgba(0, 0, 0, 0.2)',
+    // Dark gradient stop used on top of imagery (spotlight, poster hero)
+    imageFade: 'rgba(7, 7, 11, 0.9)',
   },
 
   white: {
@@ -78,6 +82,20 @@ export const GRADIENTS = {
   ],
   wrapped: ['#0f0c29', '#302b63', '#24243e'] as [string, string, string],
   wrappedBanner: ['#1a1a2e', '#302b63', '#0f3460'] as [string, string, string],
+  // Rotating palettes for Wrapped's card stack
+  wrappedCards: [
+    ['#1a1a2e', '#16213e', '#0f3460'] as [string, string, string],       // deep blue
+    ['#0f0c29', '#302b63', '#24243e'] as [string, string, string],       // purple haze
+    ['#1a1a2e', '#e94560', '#533483'] as [string, string, string],       // magenta burst
+    ['#0d0d0d', '#1a1a2e', COLORS.primary] as [string, string, string],  // gold
+    ['#141E30', '#243B55', COLORS.teal] as [string, string, string],     // teal
+    ['#1a1a2e', '#16213e', COLORS.accent] as [string, string, string],   // violet
+    ['#0f0c29', '#302b63', COLORS.coral] as [string, string, string],    // coral
+    ['#141E30', '#1a1a2e', COLORS.rating.mid] as [string, string, string], // amber
+    ['#0d0d0d', '#1a1a2e', COLORS.teal] as [string, string, string],     // mint
+    ['#1a1a2e', '#0f3460', COLORS.primary] as [string, string, string],  // navy gold
+    ['#0f0c29', '#1a1a2e', COLORS.accent] as [string, string, string],   // deep violet
+  ],
   backdrop: ['rgba(7,7,11,0.3)', 'rgba(7,7,11,0.6)', COLORS.background] as [string, string, string],
 };
 

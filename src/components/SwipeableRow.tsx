@@ -6,7 +6,10 @@ import { COLORS, FONTS, SPACING, BORDER_RADIUS } from '../constants/theme';
 
 
 
-const REVEAL_THRESHOLD = -70;
+const REVEAL_THRESHOLD = -72;          // where the row rests when delete is revealed
+const COMMIT_AT = -56;                 // beyond this on release, snap to revealed
+const OVERDRAG_LIMIT = 24;             // max rubber-band travel past REVEAL_THRESHOLD
+const FLING_VELOCITY = 0.45;           // px/ms — above this a flick decides direction
 
 interface SwipeableRowProps {
     children: React.ReactNode;
@@ -25,47 +28,77 @@ export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete,
         return () => translateX.stopAnimation();
     }, [translateX]);
 
-    const snapTo = (value: number) => {
+    const snapTo = (value: number, velocity = 0) => {
         Animated.spring(translateX, {
             toValue: value,
-            damping: 20,
-            stiffness: 200,
+            velocity,
+            // Critically damped — fast but no overshoot wiggle
+            damping: 26,
+            stiffness: 340,
+            mass: 0.55,
+            overshootClamping: value === 0,
+            restDisplacementThreshold: 0.1,
+            restSpeedThreshold: 0.1,
             useNativeDriver: true,
         }).start();
     };
 
     const panResponder = useRef(
         PanResponder.create({
+            // Only grab the gesture once the user is clearly swiping horizontally.
+            // This prevents stealing vertical scrolls from the FlatList.
             onMoveShouldSetPanResponder: (_, gesture) => {
-                return Math.abs(gesture.dx) > 10 && Math.abs(gesture.dx) > Math.abs(gesture.dy * 1.5);
+                return Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.6;
+            },
+            onPanResponderGrant: () => {
+                translateX.stopAnimation();
             },
             onPanResponderMove: (_, gesture) => {
-                if (gesture.dx > 0 && !revealedRef.current) {
-                    translateX.setValue(gesture.dx * 0.2);
-                    return;
-                }
                 const base = revealedRef.current ? REVEAL_THRESHOLD : 0;
-                translateX.setValue(base + gesture.dx);
+                let next = base + gesture.dx;
+
+                if (next > 0) {
+                    // Rubber-band when dragging right past the resting position
+                    next = next * 0.35;
+                } else if (next < REVEAL_THRESHOLD) {
+                    // Rubber-band when dragging left past the revealed stop
+                    const over = REVEAL_THRESHOLD - next;
+                    const damped = OVERDRAG_LIMIT * (1 - 1 / (over / OVERDRAG_LIMIT + 1));
+                    next = REVEAL_THRESHOLD - damped;
+                }
+
+                translateX.setValue(next);
             },
             onPanResponderRelease: (_, gesture) => {
+                const vx = gesture.vx;                        // px / ms, signed
+                const flingLeft = vx <= -FLING_VELOCITY;
+                const flingRight = vx >= FLING_VELOCITY;
+
                 if (revealedRef.current) {
-                    // If already revealed, allow closing on right swipe
-                    if (gesture.dx > 30) {
+                    // Already revealed: close on right fling / right drag, else stay open
+                    if (flingRight || gesture.dx > 24) {
                         revealedRef.current = false;
-                        snapTo(0);
+                        snapTo(0, vx);
                     } else {
-                        snapTo(REVEAL_THRESHOLD);
+                        snapTo(REVEAL_THRESHOLD, vx);
                     }
                     return;
                 }
 
-                if (gesture.dx <= REVEAL_THRESHOLD) {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                // Not revealed: commit on left fling or when past the threshold
+                if (flingLeft || gesture.dx <= COMMIT_AT) {
+                    if (!revealedRef.current) {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    }
                     revealedRef.current = true;
-                    snapTo(REVEAL_THRESHOLD);
+                    snapTo(REVEAL_THRESHOLD, vx);
                 } else {
-                    snapTo(0);
+                    snapTo(0, vx);
                 }
+            },
+            onPanResponderTerminate: () => {
+                // Another responder stole the gesture — settle somewhere sane.
+                snapTo(revealedRef.current ? REVEAL_THRESHOLD : 0);
             },
         })
     ).current;
@@ -85,8 +118,13 @@ export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete,
     };
 
     const deleteOpacity = translateX.interpolate({
+        inputRange: [REVEAL_THRESHOLD, REVEAL_THRESHOLD / 2, 0],
+        outputRange: [1, 0.6, 0],
+        extrapolate: 'clamp',
+    });
+    const deleteScale = translateX.interpolate({
         inputRange: [REVEAL_THRESHOLD, 0],
-        outputRange: [1, 0],
+        outputRange: [1, 0.85],
         extrapolate: 'clamp',
     });
 
@@ -94,24 +132,26 @@ export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete,
         <View style={[styles.container, measuredHeight != null && { height: measuredHeight }]}>
             {/* Delete button background */}
             <Animated.View style={[styles.deleteBackground, { opacity: deleteOpacity }]}>
-                <TouchableOpacity
-                    style={styles.deleteButton}
-                    onPress={handleConfirmDelete}
-                    activeOpacity={0.7}
-                    disabled={isLoading}
-                    accessibilityRole="button"
-                    accessibilityLabel="Delete"
-                    accessibilityHint="Double tap to delete this item"
-                >
-                    {isLoading ? (
-                        <ActivityIndicator color={COLORS.text.primary} size="small" />
-                    ) : (
-                        <>
-                            <Ionicons name="trash" size={18} color={COLORS.text.primary} />
-                            <Text style={styles.deleteText}>Delete</Text>
-                        </>
-                    )}
-                </TouchableOpacity>
+                <Animated.View style={{ transform: [{ scale: deleteScale }] }}>
+                    <TouchableOpacity
+                        style={styles.deleteButton}
+                        onPress={handleConfirmDelete}
+                        activeOpacity={0.7}
+                        disabled={isLoading}
+                        accessibilityRole="button"
+                        accessibilityLabel="Delete"
+                        accessibilityHint="Double tap to delete this item"
+                    >
+                        {isLoading ? (
+                            <ActivityIndicator color={COLORS.text.primary} size="small" />
+                        ) : (
+                            <>
+                                <Ionicons name="trash" size={18} color={COLORS.text.primary} />
+                                <Text style={styles.deleteText}>Delete</Text>
+                            </>
+                        )}
+                    </TouchableOpacity>
+                </Animated.View>
             </Animated.View>
 
             {/* Swipeable content */}
@@ -144,7 +184,7 @@ const styles = StyleSheet.create({
         paddingRight: 0,
     },
     deleteButton: {
-        width: 70,
+        width: 72,
         height: '100%',
         justifyContent: 'center',
         alignItems: 'center',

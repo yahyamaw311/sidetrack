@@ -9,6 +9,7 @@ import { MovieDetail } from '../types';
 import { SwipeableStars } from './SwipeableStars';
 import { DatePickerModal } from './DatePicker';
 import { FadeImage } from './FadeImage';
+import { SwipeDismissSheet } from './SwipeDismissSheet';
 
 interface InitialData {
     rating?: number | null;
@@ -114,11 +115,11 @@ export const WatchedMovieModal: React.FC<WatchedMovieModalProps> = ({
         <Modal
             visible={visible}
             transparent
-            animationType="slide"
+            animationType="none"
             onRequestClose={handleClose}
         >
             <View style={styles.overlay}>
-                <View style={styles.container}>
+                <SwipeDismissSheet onDismiss={handleClose} animateIn={visible}>
                     {/* Header */}
                     <View style={styles.header}>
                         <TouchableOpacity onPress={handleClose} style={styles.headerBtn} accessibilityRole="button" accessibilityLabel="Close">
@@ -283,7 +284,7 @@ export const WatchedMovieModal: React.FC<WatchedMovieModalProps> = ({
                             </TouchableOpacity>
                         </View>
                     </ScrollView>
-                </View>
+                </SwipeDismissSheet>
             </View>
         </Modal>
     );
@@ -292,7 +293,7 @@ export const WatchedMovieModal: React.FC<WatchedMovieModalProps> = ({
 const styles = StyleSheet.create({
     overlay: {
         flex: 1,
-        backgroundColor: COLORS.background,
+        backgroundColor: COLORS.overlay.dark,
     },
     container: {
         flex: 1,
@@ -303,8 +304,8 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         paddingHorizontal: SPACING.m,
         paddingVertical: SPACING.s,
-        paddingTop: SPACING.m,
-        borderBottomWidth: 1,
+        paddingTop: SPACING.xs,
+        borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: COLORS.borderLight,
     },
     headerBtn: {

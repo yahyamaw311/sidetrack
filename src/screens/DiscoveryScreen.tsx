@@ -224,7 +224,7 @@ export const DiscoveryScreen: React.FC<DiscoveryScreenProps> = ({ onSelectShow, 
                     resizeMode="cover"
                   />
                   <LinearGradient
-                    colors={['transparent', 'rgba(7,7,11,0.9)']}
+                    colors={['transparent', COLORS.overlay.imageFade]}
                     style={styles.spotlightGradient}
                   >
                     <View style={styles.spotlightInfo}>

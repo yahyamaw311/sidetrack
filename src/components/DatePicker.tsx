@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, SPACING, BORDER_RADIUS } from '../constants/theme';
 import { CONFIG } from '../constants/config';
@@ -109,8 +109,8 @@ export const DatePickerModal: React.FC<DatePickerProps> = ({ visible, date, onCo
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={dpStyles.overlay}>
-        <View style={dpStyles.container}>
+      <Pressable style={dpStyles.overlay} onPress={onCancel} accessibilityLabel="Dismiss date picker">
+        <Pressable style={dpStyles.container} onPress={(e) => e.stopPropagation()}>
           {/* Month/Year header */}
           <View style={dpStyles.header}>
             <TouchableOpacity onPress={goToPrevMonth} style={dpStyles.navBtn} accessibilityRole="button" accessibilityLabel="Previous month">
@@ -181,8 +181,8 @@ export const DatePickerModal: React.FC<DatePickerProps> = ({ visible, date, onCo
               </TouchableOpacity>
             </View>
           </View>
-        </View>
-      </View>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 };

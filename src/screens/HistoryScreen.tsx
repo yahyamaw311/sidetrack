@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { COLORS, SPACING } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 
@@ -279,6 +280,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           <View style={{ flex: 1 }} />
           <TouchableOpacity
             onPress={() => {
+              Haptics.selectionAsync();
               LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
               setShowFavoritesOnly(!showFavoritesOnly);
             }}
@@ -307,6 +309,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                   key={type}
                   style={[styles.filterChip, filterMediaType === type && styles.filterChipActive]}
                   onPress={() => {
+                    if (filterMediaType !== type) Haptics.selectionAsync();
                     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
                     setFilterMediaType(type);
                   }}
@@ -326,6 +329,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                   key={sort}
                   style={[styles.filterChip, sortBy === sort && styles.filterChipActive]}
                   onPress={() => {
+                    if (sortBy !== sort) Haptics.selectionAsync();
                     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
                     setSortBy(sort);
                   }}

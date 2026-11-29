@@ -12,20 +12,8 @@ import type { WrappedStats } from '../services/StatsService';
 
 const CARD_PADDING = SPACING.l;
 
-// Card gradient palettes
-const CARD_GRADIENTS: [string, string, string][] = [
-    ['#1a1a2e', '#16213e', '#0f3460'], // deep blue
-    GRADIENTS.wrapped,                  // purple haze
-    ['#1a1a2e', '#e94560', '#533483'], // magenta burst
-    ['#0d0d0d', '#1a1a2e', COLORS.primary], // gold
-    ['#141E30', '#243B55', COLORS.teal], // teal
-    ['#1a1a2e', '#16213e', COLORS.accent], // violet
-    ['#0f0c29', '#302b63', COLORS.coral], // coral
-    ['#141E30', '#1a1a2e', COLORS.rating.mid], // amber
-    ['#0d0d0d', '#1a1a2e', COLORS.teal], // mint
-    ['#1a1a2e', '#0f3460', COLORS.primary], // navy gold
-    ['#0f0c29', '#1a1a2e', COLORS.accent], // deep violet
-];
+// Pulled from theme.ts so palettes stay centralized.
+const CARD_GRADIENTS = GRADIENTS.wrappedCards;
 
 interface WrappedScreenProps {
     year: number;
@@ -858,11 +846,11 @@ const cardStyles = StyleSheet.create({
         marginTop: SPACING.s,
     },
     tagChip: {
-        paddingHorizontal: 12,
-        paddingVertical: 6,
+        paddingHorizontal: SPACING.ms,
+        paddingVertical: SPACING.xs,
         borderRadius: BORDER_RADIUS.round,
         backgroundColor: COLORS.white.alpha08,
-        borderWidth: 1,
+        borderWidth: StyleSheet.hairlineWidth,
         borderColor: COLORS.white.alpha10,
     },
     tagText: {

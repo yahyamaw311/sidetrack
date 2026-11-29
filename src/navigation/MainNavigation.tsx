@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Platform, BackHandler, Animated, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, BackHandler, Animated, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
 
 import { COLORS, FONTS, SPACING, BORDER_RADIUS, GRADIENTS } from '../constants/theme';
 import { CONFIG, getWrappedUnlockDate } from '../constants/config';
@@ -20,6 +22,7 @@ type TabRoute = 'Explore' | 'Watchlist' | 'Log' | 'You';
 
 export const MainNavigation = () => {
   const { height: screenHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<TabRoute>('Explore');
   const [selectedShow, setSelectedShow] = useState<SearchResult | null>(null);
   const [visibleDetail, setVisibleDetail] = useState<SearchResult | null>(null);
@@ -54,9 +57,12 @@ export const MainNavigation = () => {
     requestAnimationFrame(() => {
       Animated.spring(detailAnim, {
         toValue: 1,
-        damping: 28,
-        stiffness: 400,
-        mass: 0.6,
+        damping: 26,
+        stiffness: 320,
+        mass: 0.7,
+        overshootClamping: false,
+        restDisplacementThreshold: 0.01,
+        restSpeedThreshold: 0.01,
         useNativeDriver: true,
       }).start(() => { isAnimating.current = false; });
     });
@@ -65,9 +71,15 @@ export const MainNavigation = () => {
   const animateDetailOut = useCallback((callback?: () => void) => {
     if (isAnimating.current) return;
     isAnimating.current = true;
-    Animated.timing(detailAnim, {
+    // Use a critically-damped spring so close feels organic, not clipped
+    Animated.spring(detailAnim, {
       toValue: 0,
-      duration: CONFIG.TIMING.DETAIL_CLOSE_DURATION,
+      damping: 32,
+      stiffness: 380,
+      mass: 0.6,
+      overshootClamping: true,
+      restDisplacementThreshold: 0.01,
+      restSpeedThreshold: 0.01,
       useNativeDriver: true,
     }).start(() => {
       setVisibleDetail(null);
@@ -100,6 +112,8 @@ export const MainNavigation = () => {
   const handleTabChange = (tab: TabRoute) => {
 
     if (tab === activeTab) {
+      // Tapping the active tab: reset its internal state; keep the tactile touch light
+      Haptics.selectionAsync();
       navHistory.current = [];
       if (visibleDetail) {
         animateDetailOut();
@@ -111,6 +125,9 @@ export const MainNavigation = () => {
       }
       return;
     }
+
+    // Light haptic on a real tab switch for a tactile confirmation
+    Haptics.selectionAsync();
 
     // Lazy-mount the tab on first visit
     setMountedTabs(prev => {
@@ -305,7 +322,7 @@ export const MainNavigation = () => {
         </Animated.View>
       )}
 
-      <View style={styles.navBar}>
+      <View style={[styles.navBar, { paddingBottom: Math.max(insets.bottom, SPACING.xs) }]}>
         <View style={styles.navInner}>
           <TabButton
             icon="compass-outline"
@@ -350,9 +367,9 @@ export const MainNavigation = () => {
               style={StyleSheet.absoluteFill}
             />
             <TouchableOpacity
-              style={wrappedOverlayStyles.closeButton}
+              style={[wrappedOverlayStyles.closeButton, { top: insets.top + SPACING.s }]}
               onPress={() => setShowWrapped(false)}
-              activeOpacity={0.7}
+              activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
               accessibilityRole="button"
               accessibilityLabel="Close Wrapped"
             >
@@ -381,13 +398,46 @@ export const MainNavigation = () => {
   );
 };
 
-const TabButton = ({ icon, activeIcon, label, isActive, onPress }: { icon: any, activeIcon: any, label: string, isActive: boolean, onPress: () => void }) => (
-  <TouchableOpacity onPress={onPress} style={styles.tabButton} activeOpacity={0.7} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: isActive }}>
-    {isActive && <View style={styles.activeIndicatorLine} />}
-    <Ionicons name={isActive ? activeIcon : icon} size={21} color={isActive ? COLORS.primary : COLORS.text.muted} />
-    <Text style={[styles.tabLabel, isActive && styles.tabLabelActive]}>{label}</Text>
-  </TouchableOpacity>
-);
+const TabButton = React.memo(({ icon, activeIcon, label, isActive, onPress }: { icon: any, activeIcon: any, label: string, isActive: boolean, onPress: () => void }) => {
+  const scale = useRef(new Animated.Value(isActive ? 1 : 0.94)).current;
+  const indicatorAnim = useRef(new Animated.Value(isActive ? 1 : 0)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.spring(scale, {
+        toValue: isActive ? 1 : 0.94,
+        damping: 18,
+        stiffness: 260,
+        mass: 0.5,
+        useNativeDriver: true,
+      }),
+      Animated.spring(indicatorAnim, {
+        toValue: isActive ? 1 : 0,
+        damping: 20,
+        stiffness: 280,
+        mass: 0.5,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [isActive, scale, indicatorAnim]);
+
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      style={styles.tabButton}
+      activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
+      accessibilityRole="tab"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: isActive }}
+    >
+      <Animated.View style={[styles.activeIndicatorLine, { transform: [{ scaleX: indicatorAnim }], opacity: indicatorAnim }]} />
+      <Animated.View style={{ transform: [{ scale }], alignItems: 'center', gap: SPACING.xs }}>
+        <Ionicons name={isActive ? activeIcon : icon} size={21} color={isActive ? COLORS.primary : COLORS.text.muted} />
+        <Text style={[styles.tabLabel, isActive && styles.tabLabelActive]}>{label}</Text>
+      </Animated.View>
+    </TouchableOpacity>
+  );
+});
 
 const styles = StyleSheet.create({
   container: {
@@ -411,40 +461,42 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: COLORS.overlay.navBar,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.borderLight,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.border,
     zIndex: CONFIG.LAYOUT.OVERLAY_Z_INDEX + 10,
     elevation: 20,
   },
   navInner: {
     flexDirection: 'row',
     paddingTop: SPACING.s,
-    paddingBottom: Platform.OS === 'ios' ? CONFIG.LAYOUT.TAB_BAR_HEIGHT_IOS : CONFIG.LAYOUT.TAB_BAR_HEIGHT_ANDROID,
+    paddingBottom: SPACING.xs,
     alignItems: 'center',
     justifyContent: 'space-around',
   },
   tabButton: {
     flex: 1,
     alignItems: 'center',
-    gap: SPACING.xs,
     position: 'relative',
-    paddingTop: SPACING.xs,
+    paddingTop: SPACING.s,
+    paddingBottom: SPACING.xs,
   },
   activeIndicatorLine: {
     position: 'absolute',
-    top: -SPACING.s,
-    width: 20,
-    height: 2,
+    top: 0,
+    width: 24,
+    height: 3,
     backgroundColor: COLORS.primary,
-    borderRadius: 1,
+    borderRadius: BORDER_RADIUS.xs,
   },
   tabLabel: {
     fontSize: 11,
     fontFamily: FONTS.bodyMedium,
     color: COLORS.text.muted,
+    letterSpacing: 0.2,
   },
   tabLabelActive: {
     color: COLORS.primary,
+    fontFamily: FONTS.bodySemiBold,
   },
 });
 
@@ -458,11 +510,10 @@ const wrappedOverlayStyles = StyleSheet.create({
   },
   closeButton: {
     position: 'absolute',
-    top: Platform.OS === 'ios' ? 56 : 40,
     right: SPACING.m,
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: BORDER_RADIUS.round,
     backgroundColor: COLORS.overlay.light,
     justifyContent: 'center',
     alignItems: 'center',

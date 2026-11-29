@@ -331,7 +331,7 @@ export const tvStyles = StyleSheet.create({
   showDate: {
     color: COLORS.text.muted,
     fontFamily: FONTS.body,
-    fontSize: 10,
+    fontSize: 11,
   },
 
   // Level 3: Episode rows
@@ -379,7 +379,7 @@ export const tvStyles = StyleSheet.create({
   },
   starsRow: {
     flexDirection: 'row',
-    gap: 1,
+    gap: SPACING.xxs,
   },
   epMetaText: {
     color: COLORS.text.muted,
@@ -389,7 +389,7 @@ export const tvStyles = StyleSheet.create({
   epDateText: {
     color: COLORS.text.muted,
     fontFamily: FONTS.body,
-    fontSize: 10,
+    fontSize: 11,
   },
 
   // Breadcrumb navigation

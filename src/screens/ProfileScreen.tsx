@@ -250,7 +250,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
           {loaded && personality && (
             <View style={styles.personalityCard}>
               <LinearGradient
-                colors={['rgba(200,165,85,0.08)', 'transparent']}
+                colors={[COLORS.primarySubtle, 'transparent']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.personalityGradient}
@@ -511,7 +511,7 @@ const statStyles = StyleSheet.create({
     fontFamily: FONTS.body,
     fontSize: 11,
     color: COLORS.text.muted,
-    marginTop: 1,
+    marginTop: SPACING.xxs,
   },
 });
 
@@ -597,10 +597,10 @@ const menuStyles = StyleSheet.create({
     fontFamily: FONTS.body,
     fontSize: 12,
     color: COLORS.text.muted,
-    marginTop: 1,
+    marginTop: SPACING.xxs,
   },
   divider: {
-    height: 1,
+    height: StyleSheet.hairlineWidth,
     backgroundColor: COLORS.borderLight,
     marginLeft: SPACING.m + 32 + SPACING.s,
   },
