@@ -110,6 +110,10 @@ export const styles = StyleSheet.create({
     paddingHorizontal: SPACING.m,
     paddingBottom: CONFIG.LAYOUT.TAB_BAR_FULL_HEIGHT,
   },
+  wrappedBanner: {
+    marginTop: SPACING.xs,
+    marginBottom: SPACING.s,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -208,46 +212,6 @@ export const styles = StyleSheet.create({
     paddingHorizontal: SPACING.m,
     gap: SPACING.s,
     alignItems: 'center',
-  },
-});
-
-export const wrappedStyles = StyleSheet.create({
-  bannerWrap: {
-    marginBottom: SPACING.m,
-    borderRadius: BORDER_RADIUS.m,
-    overflow: 'hidden',
-  },
-  bannerGradient: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: SPACING.m,
-    paddingHorizontal: SPACING.m,
-    gap: SPACING.m,
-  },
-  bannerContent: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.white.alpha08,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  bannerEmoji: {
-    fontSize: 22,
-  },
-  bannerTextWrap: {
-    flex: 1,
-    gap: SPACING.xxs,
-  },
-  bannerTitle: {
-    color: COLORS.text.primary,
-    fontFamily: FONTS.display,
-    fontSize: 17,
-  },
-  bannerSubtitle: {
-    color: COLORS.text.secondary,
-    fontFamily: FONTS.body,
-    fontSize: 12,
   },
 });
 

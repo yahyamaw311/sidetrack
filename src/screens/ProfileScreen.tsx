@@ -1,16 +1,17 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  Animated, RefreshControl, useWindowDimensions
+  RefreshControl, useWindowDimensions
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { COLORS, FONTS, SPACING, BORDER_RADIUS, SHADOWS, GRADIENTS, TYPE } from '../constants/theme';
+import { COLORS, FONTS, SPACING, BORDER_RADIUS, SHADOWS, TYPE } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 import { useAppStore } from '../store/appStore';
 import { LegalModal } from '../components/LegalModal';
+import { WrappedEntryCard } from '../components/wrapped/WrappedEntryCard';
 import { ImportBackupSheet } from '../components/ImportBackupSheet';
 import { ActionSheet, ActionSheetConfig } from '../components/ui/ActionSheet';
 import { Snackbar, SnackbarConfig } from '../components/Snackbar';
@@ -18,23 +19,12 @@ import { exportBackup } from '../services/shareBackup';
 import { BackupData } from '../services/BackupService';
 import { StorageProvider } from '../services/StorageProvider';
 import { computeFromData } from '../services/StatsService';
+import { allTimePersona } from '../services/WrappedService';
 import { tmdbService } from '../services/tmdbService';
 
 interface ProfileScreenProps {
   onOpenWrapped: () => void;
 }
-
-const PERSONALITY_ICONS: Record<string, string> = {
-  'The Newcomer': 'leaf-outline',
-  'The Binger': 'tv-outline',
-  'The Critic': 'eye-outline',
-  'The Enthusiast': 'sparkles-outline',
-  'The Explorer': 'compass-outline',
-  'The Reviewer': 'create-outline',
-  'The Marathon Runner': 'speedometer-outline',
-  'The Cinephile': 'film-outline',
-  'The Balanced Viewer': 'scale-outline',
-};
 
 // ── Quick Stat Pill ──
 const StatPill: React.FC<{ icon: string; label: string; value: string; color: string; grow?: boolean }> = ({ icon, label, value, color, grow }) => {
@@ -51,48 +41,6 @@ const StatPill: React.FC<{ icon: string; label: string; value: string; color: st
         <Text style={statStyles.pillLabel}>{label}</Text>
       </View>
     </View>
-  );
-};
-
-// ── Wrapped CTA Card ──
-const WrappedCard: React.FC<{ onPress: () => void; year: number }> = ({ onPress, year }) => {
-  const shimmer = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(shimmer, { toValue: 1, duration: 2000, useNativeDriver: true }),
-        Animated.timing(shimmer, { toValue: 0, duration: 2000, useNativeDriver: true }),
-      ])
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [shimmer]);
-
-  const shimmerOpacity = shimmer.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] });
-
-  return (
-    <TouchableOpacity onPress={onPress} activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY_CARD} style={wrappedCardStyles.wrap} accessibilityRole="button" accessibilityLabel={`View Sidetrack Wrapped for ${year}`} accessibilityHint="Double tap to see your year in review">
-      <LinearGradient
-        colors={GRADIENTS.wrapped}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={wrappedCardStyles.gradient}
-      >
-        <Animated.View style={[wrappedCardStyles.emojiCircle, { opacity: shimmerOpacity }]}>
-          <Ionicons name="videocam" size={24} color={COLORS.primary} />
-        </Animated.View>
-        <View style={wrappedCardStyles.textWrap}>
-          <Text style={wrappedCardStyles.title}>Sidetrack Wrapped</Text>
-          <Text style={wrappedCardStyles.subtitle}>
-            Your {year} year in movies & TV
-          </Text>
-        </View>
-        <View style={wrappedCardStyles.arrow}>
-          <Ionicons name="chevron-forward" size={18} color={COLORS.text.secondary} />
-        </View>
-      </LinearGradient>
-    </TouchableOpacity>
   );
 };
 
@@ -150,7 +98,8 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
   }, [watchedMovies, watchedEpisodes, favoriteMovieIds, favoriteEpisodeIds]);
 
   const loadError = statsError;
-  const personality = stats?.personalityType ?? null;
+  // Same rules as Wrapped, over every log you've ever made.
+  const persona = useMemo(() => allTimePersona(watchedMovies, watchedEpisodes), [watchedMovies, watchedEpisodes]);
   const streak = stats?.longestStreak ?? 0;
   const movieCount = stats?.totalMovies ?? 0;
   const episodeCount = stats?.totalEpisodes ?? 0;
@@ -162,11 +111,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
     setRefreshing(true);
     try { await hydrate(); } finally { setRefreshing(false); }
   };
-
-  const wrappedYear = (() => {
-    const now = new Date();
-    return now >= new Date(now.getFullYear(), 11, 15) ? now.getFullYear() : now.getFullYear() - 1;
-  })();
 
   const handleClearCache = () => {
     setActionSheet({
@@ -271,6 +215,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
             <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={COLORS.primary} colors={[COLORS.primary]} />
           }
         >
+          {/* Wrapped — the year in review, front and centre */}
+          <WrappedEntryCard onPress={onOpenWrapped} />
+
           {/* Personality Badge — Hero card */}
           {loadError && (
             <View style={styles.loadingStats}>
@@ -281,21 +228,28 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
               </TouchableOpacity>
             </View>
           )}
-          {personality && (
-            <View style={styles.personalityCard}>
-              <LinearGradient
-                colors={[COLORS.primarySubtle, 'transparent']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.personalityGradient}
-              />
-              <View style={styles.personalityIconWrap}>
-                <Ionicons name={(PERSONALITY_ICONS as any)[personality.label] || 'person-outline'} size={40} color={COLORS.primary} />
-              </View>
-              <Text style={styles.personalityLabel}>{personality.label}</Text>
-              <Text style={styles.personalityDesc}>{personality.description}</Text>
+          <View
+            style={[styles.personalityCard, { borderColor: persona.palette[2] + '55' }]}
+            accessible
+            accessibilityLabel={`Your viewer persona: ${persona.title}. ${persona.tagline} ${persona.reason}`}
+          >
+            <LinearGradient
+              colors={[persona.palette[1] + '66', 'transparent']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.personalityGradient}
+            />
+            <Text style={[styles.personalityOverline, { color: persona.palette[2] }]}>Your viewer persona</Text>
+            <View style={[styles.personalityIconWrap, { backgroundColor: persona.palette[2] + '22' }]}>
+              <Ionicons name={persona.icon as React.ComponentProps<typeof Ionicons>['name']} size={40} color={persona.palette[2]} />
             </View>
-          )}
+            <Text style={styles.personalityLabel}>{persona.title}</Text>
+            <Text style={styles.personalityDesc}>{persona.tagline}</Text>
+            <View style={styles.personalityReason}>
+              <Ionicons name="sparkles" size={12} color={persona.palette[2]} />
+              <Text style={styles.personalityReasonText}>{persona.reason} · all time</Text>
+            </View>
+          </View>
 
           {/* Streak Hero */}
           {streak > 0 && (
@@ -320,14 +274,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
             <StatPill icon="bookmark-outline" label="Watchlist" value={watchlistCount.toString()} color={COLORS.primaryLight} />
           </View>
 
-          {/* Wrapped CTA */}
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <View style={[styles.sectionDot, { backgroundColor: COLORS.accent }]} />
-              <Text style={styles.sectionTitle}>Year in Review</Text>
-            </View>
-            <WrappedCard onPress={onOpenWrapped} year={wrappedYear} />
-          </View>
 
           {/* About */}
           <View style={styles.section}>
@@ -454,6 +400,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: SPACING.s,
   },
+  personalityOverline: {
+    ...TYPE.overline,
+    marginBottom: SPACING.m,
+  },
+  personalityReason: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    marginTop: SPACING.m,
+    paddingHorizontal: SPACING.ms,
+    paddingVertical: SPACING.xs,
+    borderRadius: BORDER_RADIUS.round,
+    backgroundColor: COLORS.white.alpha06,
+  },
+  personalityReasonText: {
+    ...TYPE.caption,
+    color: COLORS.text.secondary,
+  },
   personalityLabel: {
     fontFamily: FONTS.display,
     fontSize: 22,
@@ -567,53 +531,6 @@ const statStyles = StyleSheet.create({
   },
 });
 
-const wrappedCardStyles = StyleSheet.create({
-  wrap: {
-    borderRadius: BORDER_RADIUS.l,
-    overflow: 'hidden',
-  },
-  gradient: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: SPACING.l,
-    paddingHorizontal: SPACING.m,
-    gap: SPACING.m,
-    borderRadius: BORDER_RADIUS.l,
-  },
-  emojiCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: COLORS.white.alpha08,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  emoji: {
-    fontSize: 24,
-  },
-  textWrap: {
-    flex: 1,
-  },
-  title: {
-    fontFamily: FONTS.display,
-    fontSize: 17,
-    color: COLORS.text.primary,
-  },
-  subtitle: {
-    fontFamily: FONTS.body,
-    fontSize: 13,
-    color: COLORS.text.secondary,
-    marginTop: SPACING.xxs,
-  },
-  arrow: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: COLORS.white.alpha06,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-});
 
 const menuStyles = StyleSheet.create({
   card: {

@@ -16,6 +16,7 @@ import * as Haptics from 'expo-haptics';
 import { COLORS } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 
+import { WrappedEntryCard } from '../components/wrapped/WrappedEntryCard';
 import { LogEntrySheet } from '../components/LogEntrySheet';
 import { Snackbar } from '../components/Snackbar';
 import { WatchedEpisode, LogFormData } from '../types';
@@ -50,6 +51,7 @@ interface HistoryScreenProps {
 export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   onSelectMovie,
   onSelectShow,
+  onOpenWrapped,
   onBackRef,
   refreshRef,
   onNavigateToExplore
@@ -399,6 +401,11 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           <FlatList
             data={unifiedItems}
             renderItem={renderUnifiedItem}
+            ListHeaderComponent={
+              onOpenWrapped && !showFavoritesOnly && !query && !filterGenre && filterMediaType === 'all' && !rewatchesOnly
+                ? <View style={styles.wrappedBanner}><WrappedEntryCard compact onPress={onOpenWrapped} /></View>
+                : null
+            }
             keyExtractor={(item) =>
               item.type === 'movie'
                 ? item.data.logId

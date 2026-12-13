@@ -3,8 +3,8 @@ jest.mock('../../contexts/ErrorNotifier', () => ({
   notifyErrorGlobal: jest.fn(),
 }));
 
-import { StatsService, computeStreak, getDecade, getFunTimeEquivalent, determinePersonality } from '../StatsService';
-import { WatchedMovie, WatchedEpisode } from '../../types';
+import { StatsService, computeStreak, getDecade, getFunTimeEquivalent } from '../StatsService';
+import { WatchedMovie } from '../../types';
 
 // ── computeStreak ──
 
@@ -94,60 +94,6 @@ describe('getFunTimeEquivalent', () => {
 
   it('returns months for large values', () => {
     expect(getFunTimeEquivalent(1000)).toContain('months');
-  });
-});
-
-// ── determinePersonality ──
-
-describe('determinePersonality', () => {
-  const makeMovie = (overrides: Partial<WatchedMovie> = {}): WatchedMovie => ({
-    logId: 'm', movieId: 1, title: 'M', posterPath: null, backdropPath: null,
-    rating: 3, watchedDate: '2025-01-01', runtime: 120,
-    releaseDate: '2024-01-01', genres: [], overview: '',
-    ...overrides,
-  });
-
-  const makeEpisode = (overrides: Partial<WatchedEpisode> = {}): WatchedEpisode => ({
-    logId: 'e', episodeId: 1, seriesId: 1, seasonNumber: 1, episodeNumber: 1,
-    rating: 3, watchedDate: '2025-01-01',
-    ...overrides,
-  });
-
-  it('returns Newcomer for empty data', () => {
-    const result = determinePersonality({}, [], []);
-    expect(result.label).toBe('The Newcomer');
-  });
-
-  it('returns The Binger when episodes >> movies', () => {
-    const movies = [makeMovie()];
-    const episodes = Array.from({ length: 10 }, (_, i) => makeEpisode({ episodeId: i }));
-    const result = determinePersonality({}, movies, episodes);
-    expect(result.label).toBe('The Binger');
-  });
-
-  it('returns The Critic for low average ratings', () => {
-    const movies = Array.from({ length: 15 }, (_, i) =>
-      makeMovie({ movieId: i, rating: 1.5 }),
-    );
-    const result = determinePersonality({}, movies, []);
-    expect(result.label).toBe('The Critic');
-  });
-
-  it('returns The Enthusiast for high average ratings', () => {
-    const movies = Array.from({ length: 15 }, (_, i) =>
-      makeMovie({ movieId: i, rating: 4.5 }),
-    );
-    const result = determinePersonality({}, movies, []);
-    expect(result.label).toBe('The Enthusiast');
-  });
-
-  it('returns The Cinephile when movies > episodes', () => {
-    const movies = Array.from({ length: 5 }, (_, i) =>
-      makeMovie({ movieId: i, rating: 3 }),
-    );
-    const episodes = [makeEpisode()];
-    const result = determinePersonality({}, movies, episodes);
-    expect(result.label).toBe('The Cinephile');
   });
 });
 

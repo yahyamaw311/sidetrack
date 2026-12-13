@@ -53,8 +53,6 @@ export interface WrappedStats {
     totalReviews: number;
     avgReviewLength: number;
     topTags: { tag: string; count: number }[];
-    // Personality
-    personalityType: { label: string; emoji: string; description: string };
     // Fun facts
     funTimeEquivalent: string;
     totalEntries: number;
@@ -107,42 +105,6 @@ const computeStreak = (dates: string[]): number => {
     return maxStreak;
 };
 
-const determinePersonality = (stats: Partial<WrappedStats>, movies: WatchedMovie[], episodes: WatchedEpisode[]): { label: string; emoji: string; description: string } => {
-    const totalEntries = movies.length + episodes.length;
-    if (totalEntries === 0) return { label: 'The Newcomer', emoji: '🌱', description: "You're just getting started! Log some watches and come back." };
-
-    const ratedMovies = movies.filter(m => m.rating !== null);
-    const avgRating = ratedMovies.length > 0 ? ratedMovies.reduce((s, m) => s + (m.rating as number), 0) / ratedMovies.length : 0;
-    const ratedEps = episodes.filter(e => e.rating !== null);
-    const epAvg = ratedEps.length > 0 ? ratedEps.reduce((s, e) => s + (e.rating as number), 0) / ratedEps.length : 0;
-    const combinedAvg = (avgRating + epAvg) / (ratedMovies.length > 0 && ratedEps.length > 0 ? 2 : 1);
-    const reviewCount = [...movies.filter(m => (m as any).review), ...episodes.filter(e => e.review)].length;
-
-    // Check for patterns
-    if (episodes.length > movies.length * 3) {
-        return { label: 'The Binger', emoji: '📺', description: "You live for the next episode. TV shows are your comfort zone and you can't hit 'Next' fast enough." };
-    }
-    if (combinedAvg < 2.5 && totalEntries > 10) {
-        return { label: 'The Critic', emoji: '🎭', description: "Not easily impressed. You have high standards and aren't afraid to rate honestly." };
-    }
-    if (combinedAvg > 4.0 && totalEntries > 10) {
-        return { label: 'The Enthusiast', emoji: '🤩', description: "You love almost everything you watch! Your positive energy is contagious." };
-    }
-    if (stats.topGenres && stats.topGenres.length > 5) {
-        return { label: 'The Explorer', emoji: '🧭', description: "Always diving into new genres. Your taste is eclectic and your watchlist is diverse." };
-    }
-    if (reviewCount > totalEntries * 0.3) {
-        return { label: 'The Reviewer', emoji: '✍️', description: "You don't just watch — you reflect. Your reviews help you process what you've seen." };
-    }
-    if ((stats.totalHoursWatched || 0) > 200) {
-        return { label: 'The Marathon Runner', emoji: '🏃', description: "Hundreds of hours watched. You've turned watching into an endurance sport." };
-    }
-    if (movies.length > episodes.length) {
-        return { label: 'The Cinephile', emoji: '🎬', description: "Movies are your thing. You appreciate the art of a complete story in one sitting." };
-    }
-    return { label: 'The Balanced Viewer', emoji: '⚖️', description: "A healthy mix of movies and shows. You enjoy the best of both worlds." };
-};
-
 const getFunTimeEquivalent = (hours: number): string => {
     if (hours < 1) return "barely a bathroom break";
     if (hours < 10) return `${Math.round(hours)} hours — about a road trip to the next state`;
@@ -156,7 +118,7 @@ const getFunTimeEquivalent = (hours: number): string => {
 };
 
 // Exported for unit testing
-export { computeStreak, getDecade, getFunTimeEquivalent, determinePersonality };
+export { computeStreak, getDecade, getFunTimeEquivalent };
 
 // ── Main computation ──
 
@@ -432,10 +394,6 @@ export const computeFromData = (year: number | undefined, input: StatsInput): Wr
             .slice(0, 10)
             .map(([tag, count]) => ({ tag, count }));
 
-        // ── Build partial stats for personality ──
-        const partialStats: Partial<WrappedStats> = { topGenres, totalHoursWatched };
-        const personalityType = determinePersonality(partialStats, movies, episodes);
-
         const funTimeEquivalent = getFunTimeEquivalent(totalHoursWatched);
 
         return {
@@ -450,7 +408,7 @@ export const computeFromData = (year: number | undefined, input: StatsInput): Wr
             decadeBreakdown, oldestMovie, newestMovie, avgMovieRuntime,
             rewatchCount, movieRewatchCount, episodeRewatchCount, uniqueMovies, mostRewatched,
             totalLikes, totalFavorites, likeRatio, totalReviews, avgReviewLength, topTags,
-            personalityType, funTimeEquivalent, totalEntries,
+            funTimeEquivalent, totalEntries,
         };
 };
 

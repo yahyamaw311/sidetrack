@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, BackHandler, Animated, useWindowDimensions } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 
-import { COLORS, FONTS, SPACING, BORDER_RADIUS, GRADIENTS } from '../constants/theme';
-import { CONFIG, getWrappedUnlockDate } from '../constants/config';
+import { COLORS, FONTS, SPACING, BORDER_RADIUS } from '../constants/theme';
+import { CONFIG } from '../constants/config';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { EpisodeDetail } from '../screens/EpisodeDetail';
 import { MovieDetail } from '../screens/MovieDetail';
@@ -28,8 +27,6 @@ export const MainNavigation = () => {
   const [visibleDetail, setVisibleDetail] = useState<SearchResult | null>(null);
   const [historyKey] = useState(0);
   const [showWrapped, setShowWrapped] = useState(false);
-  const [wrappedLocked, setWrappedLocked] = useState(false);
-  const [wrappedYear, setWrappedYear] = useState(new Date().getFullYear());
   const [mountedTabs, setMountedTabs] = useState<Set<TabRoute>>(new Set(['Explore']));
   const isAnimating = useRef(false);
 
@@ -92,21 +89,9 @@ export const MainNavigation = () => {
     });
   }, [detailAnim]);
 
-  const handleOpenWrapped = () => {
-    const now = new Date();
-    const unlockThisYear = getWrappedUnlockDate(now.getFullYear());
-    if (now >= unlockThisYear) {
-      // Past Dec 15 — show this year's Wrapped
-      setWrappedYear(now.getFullYear());
-      setWrappedLocked(false);
-      setShowWrapped(true);
-    } else {
-      // Before Dec 15 — show previous year's Wrapped
-      setWrappedYear(now.getFullYear() - 1);
-      setWrappedLocked(false);
-      setShowWrapped(true);
-    }
-  };
+  // Wrapped picks its own year (the current one if it has logs).
+  const handleOpenWrapped = useCallback(() => setShowWrapped(true), []);
+  const handleCloseWrapped = useCallback(() => setShowWrapped(false), []);
 
   const pushHistory = useCallback(() => {
     navHistory.current.push({ tab: activeTab, show: selectedShow });
@@ -259,17 +244,6 @@ export const MainNavigation = () => {
     return () => sub.remove();
   }, [showWrapped, activeTab, selectedShow, visibleDetail, animateDetailOut, animateDetailIn]);
 
-  // ── Compute countdown for locked screen ──
-  const getCountdownText = () => {
-    const now = new Date();
-    const unlockDate = getWrappedUnlockDate(now.getFullYear());
-    const diff = unlockDate.getTime() - now.getTime();
-    const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
-    if (days <= 0) return 'Available now!';
-    if (days === 1) return '1 day to go';
-    return `${days} days to go`;
-  };
-
   return (
     <View style={styles.container}>
       <NetworkBanner />
@@ -361,41 +335,13 @@ export const MainNavigation = () => {
         </View>
       </View>
 
-      {/* Wrapped Overlay */}
+      {/* Wrapped story overlay */}
       {showWrapped && (
-        wrappedLocked ? (
-          <View style={wrappedOverlayStyles.container}>
-            <LinearGradient
-              colors={GRADIENTS.wrapped}
-              style={StyleSheet.absoluteFill}
-            />
-            <TouchableOpacity
-              style={[wrappedOverlayStyles.closeButton, { top: insets.top + SPACING.s }]}
-              onPress={() => setShowWrapped(false)}
-              activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
-              accessibilityRole="button"
-              accessibilityLabel="Close Wrapped"
-            >
-              <Ionicons name="close" size={24} color={COLORS.text.primary} />
-            </TouchableOpacity>
-            <View style={wrappedOverlayStyles.content}>
-              <Ionicons name="lock-closed" size={48} color={COLORS.text.muted} />
-              <Text style={wrappedOverlayStyles.lockTitle}>Not Yet!</Text>
-              <Text style={wrappedOverlayStyles.lockSubtitle}>
-                Your Sidetrack Wrapped will be available on December 15th so we can gather more data on your watching habits.
-              </Text>
-              <View style={wrappedOverlayStyles.countdownBox}>
-                <Text style={wrappedOverlayStyles.countdownValue}>{getCountdownText()}</Text>
-                <Text style={wrappedOverlayStyles.countdownLabel}>until your Wrapped is ready</Text>
-              </View>
-              <Text style={wrappedOverlayStyles.encourageText}>
-                Keep logging movies & shows — the more you watch, the better your Wrapped will be!
-              </Text>
-            </View>
-          </View>
-        ) : (
-          <WrappedScreen year={wrappedYear} onClose={() => setShowWrapped(false)} />
-        )
+        <View style={wrappedOverlayStyles.container}>
+          <ErrorBoundary fallbackLabel="Wrapped">
+            <WrappedScreen onClose={handleCloseWrapped} />
+          </ErrorBoundary>
+        </View>
       )}
     </View>
   );
@@ -508,70 +454,6 @@ const wrappedOverlayStyles = StyleSheet.create({
   container: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 100,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  closeButton: {
-    position: 'absolute',
-    right: SPACING.m,
-    width: 40,
-    height: 40,
-    borderRadius: BORDER_RADIUS.round,
-    backgroundColor: COLORS.overlay.light,
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 10,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-  },
-  content: {
-    alignItems: 'center',
-    paddingHorizontal: SPACING.xl,
-    gap: SPACING.m,
-  },
-  lockEmoji: {
-    fontSize: 72,
-    marginBottom: SPACING.s,
-  },
-  lockTitle: {
-    color: COLORS.text.primary,
-    fontFamily: FONTS.display,
-    fontSize: 32,
-  },
-  lockSubtitle: {
-    color: COLORS.text.secondary,
-    fontFamily: FONTS.body,
-    fontSize: 15,
-    textAlign: 'center',
-    lineHeight: 22,
-  },
-  countdownBox: {
-    backgroundColor: COLORS.white.alpha06,
-    borderRadius: BORDER_RADIUS.m,
-    paddingHorizontal: SPACING.l,
-    paddingVertical: SPACING.m,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.white.alpha06,
-    marginTop: SPACING.s,
-  },
-  countdownValue: {
-    color: COLORS.primary,
-    fontFamily: FONTS.display,
-    fontSize: 24,
-  },
-  countdownLabel: {
-    color: COLORS.text.muted,
-    fontFamily: FONTS.body,
-    fontSize: 12,
-    marginTop: SPACING.xs,
-  },
-  encourageText: {
-    color: COLORS.text.muted,
-    fontFamily: FONTS.body,
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 20,
-    marginTop: SPACING.s,
+    backgroundColor: COLORS.background,
   },
 });

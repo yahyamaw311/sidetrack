@@ -1,885 +1,199 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
-import {
-    View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions,
-    ActivityIndicator, Animated,
-} from 'react-native';
+/**
+ * Sidetrack Wrapped — a story-style year in review.
+ *
+ * Reads the diary straight from the store (no async stats load), builds the
+ * year's WrappedData, and plays only the slides the data can honestly fill:
+ * no genres → no genre slide, fewer than 3 ratings → no rating slide, etc.
+ */
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AccessibilityInfo, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useQueries } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, FONTS, SPACING, BORDER_RADIUS, GRADIENTS, LETTER_SPACING } from '../constants/theme';
-import { CONFIG } from '../constants/config';
-import type { WrappedStats } from '../services/StatsService';
-
-const CARD_PADDING = SPACING.l;
-
-// Pulled from theme.ts so palettes stay centralized.
-const CARD_GRADIENTS = GRADIENTS.wrappedCards;
+import { FONTS, SPACING } from '../constants/theme';
+import { useAppStore } from '../store/appStore';
+import { tmdbService } from '../services/tmdbService';
+import {
+  availableWrappedYears, buildWrapped, defaultWrappedYear, wrappedShareText, WrappedData,
+} from '../services/WrappedService';
+import { AuroraBackground, Palette } from '../components/wrapped/AuroraBackground';
+import { MotionContext, Rise } from '../components/wrapped/motion';
+import { StorySlide, StoryPlayer, useStory } from '../components/wrapped/StoryPlayer';
+import {
+  GenresSlide, IntroSlide, NumbersSlide, PersonaSlide, PosterMap, RatingsSlide, RewatchSlide, RhythmSlide,
+  SummarySlide, TopMovieSlide, TopShowSlide,
+} from '../components/wrapped/slides';
 
 interface WrappedScreenProps {
-    year: number;
-    onClose: () => void;
+  onClose: () => void;
 }
 
-export const WrappedScreen: React.FC<WrappedScreenProps> = ({ year, onClose }) => {
-    const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = useWindowDimensions();
-    const insets = useSafeAreaInsets();
-    const [stats, setStats] = useState<WrappedStats | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [currentPage, setCurrentPage] = useState(0);
-    const scrollRef = useRef<ScrollView>(null);
-    const fadeAnim = useRef(new Animated.Value(0)).current;
-
-    useEffect(() => {
-        return () => fadeAnim.stopAnimation();
-    }, [fadeAnim]);
-    
-    const isMounted = useRef(true);
-    useEffect(() => {
-        isMounted.current = true;
-        return () => { isMounted.current = false; };
-    }, []);
-
-    useEffect(() => {
-        const loadStatsAsync = async () => {
-            try {
-                const { StatsService } = await import('../services/StatsService');
-                const data = await StatsService.computeWrapped(year);
-                if (!isMounted.current) return;
-                setStats(data);
-            } catch {
-                // If stats fail to compute, show the empty state
-                if (!isMounted.current) return;
-                setStats(null);
-            } finally {
-                if (isMounted.current) {
-                    setLoading(false);
-                    Animated.timing(fadeAnim, { toValue: 1, duration: 600, useNativeDriver: true }).start();
-                }
-            }
-        };
-        loadStatsAsync();
-    }, [year, fadeAnim]);
-
-    const handleScroll = (event: any) => {
-        const page = Math.round(event.nativeEvent.contentOffset.x / SCREEN_WIDTH);
-        setCurrentPage(page);
-    };
-
-    if (loading) {
-        return (
-            <View style={styles.loadingContainer}>
-                <LinearGradient colors={GRADIENTS.wrapped} style={StyleSheet.absoluteFill} />
-                <ActivityIndicator size="large" color={COLORS.primary} />
-                <Text style={styles.loadingText}>Crunching your stats...</Text>
-            </View>
-        );
-    }
-
-    if (!stats || stats.totalEntries === 0) {
-        return (
-            <View style={styles.loadingContainer}>
-                <LinearGradient colors={GRADIENTS.wrapped} style={StyleSheet.absoluteFill} />
-                <Ionicons name="film-outline" size={64} color={COLORS.text.muted} />
-                <Text style={styles.emptyTitle}>Nothing to Wrap for {year}!</Text>
-                <Text style={styles.emptySubtitle}>Log some movies and episodes, then come back.</Text>
-                <TouchableOpacity style={styles.closeBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="Go back">
-                    <Text style={styles.closeBtnText}>Go Back</Text>
-                </TouchableOpacity>
-            </View>
-        );
-    }
-
-    const cards = useMemo(() => buildCards(stats, year, SCREEN_WIDTH), [stats, year, SCREEN_WIDTH]);
-    const totalPages = cards.length;
-
-    return (
-        <View style={styles.container}>
-            <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
-                <ScrollView
-                    ref={scrollRef}
-                    horizontal
-                    pagingEnabled
-                    showsHorizontalScrollIndicator={false}
-                    onMomentumScrollEnd={handleScroll}
-                    decelerationRate="fast"
-                >
-                    {cards.map((card, index) => (
-                        <View key={index} style={[styles.cardWrapper, { width: SCREEN_WIDTH, minHeight: SCREEN_HEIGHT }]}>
-                            <LinearGradient
-                                colors={CARD_GRADIENTS[index % CARD_GRADIENTS.length]}
-                                style={StyleSheet.absoluteFill}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 1, y: 1 }}
-                            />
-                            <ScrollView
-                                style={styles.cardScrollContent}
-                                contentContainerStyle={[styles.cardContentContainer, { minHeight: SCREEN_HEIGHT }]}
-                                showsVerticalScrollIndicator={false}
-                            >
-                                {card.content}
-                            </ScrollView>
-                        </View>
-                    ))}
-                </ScrollView>
-
-                {/* Close button */}
-                <TouchableOpacity style={[styles.closeButton, { top: insets.top + SPACING.s }]} onPress={onClose} activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY} accessibilityRole="button" accessibilityLabel="Close Wrapped">
-                    <Ionicons name="close" size={24} color={COLORS.text.primary} />
-                </TouchableOpacity>
-
-                {/* Page dots */}
-                <View style={[styles.dotsContainer, { bottom: insets.bottom + SPACING.m }]}>
-                    {Array.from({ length: totalPages }).map((_, i) => (
-                        <View
-                            key={i}
-                            style={[styles.dot, i === currentPage && styles.dotActive]}
-                        />
-                    ))}
-                </View>
-
-                {/* Page counter */}
-                <View style={[styles.pageCounter, { top: insets.top + SPACING.s }]}>
-                    <Text style={styles.pageCounterText}>{currentPage + 1} / {totalPages}</Text>
-                </View>
-            </Animated.View>
-        </View>
-    );
+const P: Record<string, Palette> = {
+  intro: ['#0B0820', '#3B1D8F', '#C8A555'],
+  numbers: ['#03120D', '#0E5E4B', '#2DD4A8'],
+  genres: ['#170617', '#7A1F5C', '#EF6461'],
+  movie: ['#120D04', '#6B4E12', '#C8A555'],
+  show: ['#050B1A', '#1D3A8A', '#5BA8FF'],
+  rhythm: ['#140A02', '#8A3B0E', '#F7A44C'],
+  ratings: ['#0A0A14', '#3B2E8F', '#8B7CF6'],
+  rewatch: ['#0E0820', '#4B2FA8', '#8B7CF6'],
+  summary: ['#07070B', '#2A2350', '#C8A555'],
 };
 
-// â”€â”€ Card builders â”€â”€
-
-interface CardData {
-    content: React.ReactNode;
-}
-
-const StatValue: React.FC<{ value: string | number; label: string; icon?: string; color?: string }> = ({ value, label, icon, color }) => (
-    <View style={cardStyles.statItem}>
-        {icon && <Ionicons name={icon as any} size={20} color={color || COLORS.primary} style={{ marginBottom: 4 }} />}
-        <Text style={[cardStyles.statValue, color ? { color } : {}]}>{value}</Text>
-        <Text style={cardStyles.statLabel} numberOfLines={2}>{label}</Text>
-    </View>
-);
-
-const SectionTitle: React.FC<{ text: string; icon?: string }> = ({ text, icon }) => (
-    <View style={cardStyles.sectionTitleRow}>
-        {icon && <Ionicons name={icon as any} size={22} color={COLORS.primary} />}
-        <Text style={cardStyles.sectionTitle}>{text}</Text>
-    </View>
-);
-
-const RankRow: React.FC<{ rank: number; text: string; subtext?: string; color?: string }> = ({ rank, text, subtext, color }) => (
-    <View style={cardStyles.rankRow}>
-        <Text style={[cardStyles.rankNumber, color ? { color } : {}]}>{rank}</Text>
-        <View style={cardStyles.rankTextWrap}>
-            <Text style={cardStyles.rankText} numberOfLines={1}>{text}</Text>
-            {subtext && <Text style={cardStyles.rankSubtext}>{subtext}</Text>}
-        </View>
-    </View>
-);
-
-const BarChart: React.FC<{ data: { label: string; value: number; color?: string }[]; maxWidth: number }> = ({ data, maxWidth }) => {
-    const maxVal = Math.max(...data.map(d => d.value), 1);
-    return (
-        <View style={cardStyles.barChart}>
-            {data.map((d, i) => (
-                <View key={i} style={cardStyles.barRow}>
-                    <Text style={cardStyles.barLabel}>{d.label}</Text>
-                    <View style={cardStyles.barTrack}>
-                        <View style={[cardStyles.barFill, { width: Math.max(4, (d.value / maxVal) * maxWidth), backgroundColor: d.color || COLORS.primary }]} />
-                    </View>
-                    <Text style={cardStyles.barValue}>{d.value}</Text>
-                </View>
-            ))}
-        </View>
-    );
+/** Show posters aren't stored on episode logs: fetch them (cached) for the top shows. */
+const useShowPosters = (data: WrappedData | null): PosterMap => {
+  const currentlyWatching = useAppStore(s => s.currentlyWatching);
+  const ids = useMemo(() => (data?.topShows ?? []).map(s => s.seriesId), [data]);
+  const results = useQueries({
+    queries: ids.map(id => ({
+      queryKey: ['tv', id],
+      queryFn: () => tmdbService.getTVShowDetails(id),
+      staleTime: Infinity,
+      retry: false,
+    })),
+  });
+  return useMemo(() => {
+    const map: PosterMap = {};
+    ids.forEach((id, i) => {
+      const fetched = (results[i]?.data as { poster_path?: string | null } | null | undefined)?.poster_path;
+      const known = currentlyWatching.find(c => c.seriesId === id)?.posterPath;
+      map[id] = fetched ?? known ?? null;
+    });
+    return map;
+    // results is a new array each render; key off the poster values instead.
+  }, [ids, currentlyWatching, results.map(r => (r.data as { poster_path?: string } | null | undefined)?.poster_path).join('|')]);
 };
 
-function buildCards(stats: WrappedStats, year: number, screenWidth: number): CardData[] {
-    const cards: CardData[] = [];
+export const WrappedScreen: React.FC<WrappedScreenProps> = ({ onClose }) => {
+  const movies = useAppStore(s => s.watchedMovies);
+  const episodes = useAppStore(s => s.watchedEpisodes);
+  const [reduceMotion, setReduceMotion] = useState(false);
 
-    // 1. Hero card
-    cards.push({
-        content: (
-            <View style={cardStyles.centered}>
-                <Ionicons name="videocam" size={48} color={COLORS.primary} style={{ marginBottom: SPACING.m }} />
-                <Text style={cardStyles.heroTitle}>Your {year}{`\n`}Sidetrack Wrapped</Text>
-                <Text style={cardStyles.heroSubtitle}>Here's everything you watched</Text>
-                <View style={cardStyles.heroStatsRow}>
-                    <StatValue value={stats.totalMovies} label="Movies" icon="film-outline" />
-                    <StatValue value={stats.totalEpisodes} label="Episodes" icon="tv-outline" />
-                    <StatValue value={stats.totalEntries} label="Total" icon="library-outline" />
-                </View>
-                <Text style={cardStyles.swipeHint}>Swipe to explore â†’</Text>
-            </View>
-        ),
-    });
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+    return () => sub.remove();
+  }, []);
 
-    // 2. Hours card
-    cards.push({
-        content: (
-            <View style={cardStyles.centered}>
-                <Ionicons name="time-outline" size={48} color={COLORS.primary} style={{ marginBottom: SPACING.m }} />
-                <Text style={cardStyles.bigNumber}>{stats.totalHoursWatched}</Text>
-                <Text style={cardStyles.bigLabel}>hours watched</Text>
-                <Text style={cardStyles.funFact}>{stats.funTimeEquivalent}</Text>
-                {stats.longestMovie && (
-                    <View style={cardStyles.infoBox}>
-                        <Text style={cardStyles.infoBoxLabel}>Longest movie</Text>
-                        <Text style={cardStyles.infoBoxValue}>{stats.longestMovie.title}</Text>
-                        <Text style={cardStyles.infoBoxMeta}>{stats.longestMovie.runtime} minutes</Text>
-                    </View>
-                )}
-                {stats.avgMovieRuntime > 0 && (
-                    <View style={cardStyles.infoBox}>
-                        <Text style={cardStyles.infoBoxLabel}>Average movie runtime</Text>
-                        <Text style={cardStyles.infoBoxValue}>{stats.avgMovieRuntime} min</Text>
-                    </View>
-                )}
-            </View>
-        ),
-    });
+  const years = useMemo(() => availableWrappedYears(movies, episodes), [movies, episodes]);
+  const [year, setYear] = useState(() => defaultWrappedYear(years));
+  const data = useMemo(() => (years.length ? buildWrapped(year, movies, episodes) : null), [year, years, movies, episodes]);
+  const posters = useShowPosters(data);
+  const motion = useMemo(() => ({ reduceMotion }), [reduceMotion]);
+  const slides = useMemo(
+    () => (data && data.totalLogs > 0 ? buildDeck(data, years, setYear, posters, onClose) : []),
+    [data, years, posters, onClose],
+  );
 
-    // 3. Top rated movies
-    if (stats.highestRatedMovies.length > 0) {
-        cards.push({
-            content: (
-                <View>
-                    <SectionTitle text="Your Top Movies" icon="trophy-outline" />
-                    {stats.highestRatedMovies.map((m, i) => (
-                        <RankRow key={i} rank={i + 1} text={m.title} subtext={`${m.rating > 5 ? (m.rating / 2).toFixed(1) : m.rating}★`} color={COLORS.primary} />
-                    ))}
-                    {stats.lowestRatedMovies.length > 0 && (
-                        <>
-                            <View style={{ marginTop: SPACING.l }} />
-                            <SectionTitle text="Lowest Rated" icon="thumbs-down-outline" />
-                            {stats.lowestRatedMovies.slice(0, 3).map((m, i) => (
-                                <RankRow key={i} rank={i + 1} text={m.title} subtext={`${m.rating > 5 ? (m.rating / 2).toFixed(1) : m.rating}★`} color={COLORS.coral} />
-                            ))}
-                        </>
-                    )}
-                </View>
-            ),
-        });
+  return (
+    <MotionContext.Provider value={motion}>
+      <View style={styles.overlay}>
+        {slides.length > 0 ? (
+          <StoryPlayer key={year} title={`Wrapped ${year}`} onClose={onClose} slides={slides} />
+        ) : (
+          <EmptyWrapped onClose={onClose} />
+        )}
+      </View>
+    </MotionContext.Provider>
+  );
+};
+
+/** Pick the slides this year's data can fill, in story order. */
+const buildDeck = (
+  d: WrappedData,
+  years: number[],
+  setYear: (y: number) => void,
+  posters: PosterMap,
+  onClose: () => void,
+): StorySlide[] => {
+  const slides: StorySlide[] = [];
+  const add = (key: string, label: string, palette: Palette, duration: number | null, render: () => React.ReactNode) =>
+    slides.push({ key, label, palette, duration, render });
+
+  add('intro', `Sidetrack Wrapped ${d.year}. ${d.totalLogs} logs.`, P.intro, 6000,
+    () => <IntroSlide d={d} accent={P.intro[2]} years={years} onPickYear={setYear} />);
+  add('numbers', `${d.hours} hours watched. ${d.uniqueMovies} movies, ${d.episodeLogs} episodes.`, P.numbers, 8500,
+    () => <NumbersSlide d={d} accent={P.numbers[2]} />);
+  if (d.genres.length > 0) {
+    add('genres', `Top genre: ${d.genres[0].name}.`, P.genres, 8000, () => <GenresSlide d={d} accent={P.genres[2]} />);
+  }
+  if (d.topMovie) {
+    add('movie', `Top movie: ${d.topMovie.title}.`, P.movie, 9000, () => <TopMovieSlide d={d} accent={P.movie[2]} />);
+  }
+  if (d.topShow) {
+    add('show', `Top show: ${d.topShow.name}, ${d.topShow.episodes} episodes.`, P.show, 8500,
+      () => <TopShowSlide d={d} accent={P.show[2]} posters={posters} />);
+  }
+  if (d.totalLogs >= 5 && d.busiestMonth) {
+    add('rhythm', 'Your watching rhythm.', P.rhythm, 8500, () => <RhythmSlide d={d} accent={P.rhythm[2]} />);
+  }
+  if (d.ratings && d.ratings.count >= 3) {
+    add('ratings', `Average rating ${d.ratings.average} out of 5. ${d.ratings.label}.`, P.ratings, 9500,
+      () => <RatingsSlide d={d} accent={P.ratings[2]} />);
+  }
+  if (d.rewatches > 0) {
+    add('rewatch', `${d.rewatches} rewatches.`, P.rewatch, 7500, () => <RewatchSlide d={d} accent={P.rewatch[2]} />);
+  }
+  if (d.totalLogs >= 3) {
+    add('persona', `Your persona: ${d.persona.title}. ${d.persona.tagline}`, d.persona.palette, 8000, () => <PersonaSlide d={d} />);
+  }
+  add('summary', `Summary of your ${d.year}.`, P.summary, null, () => <SummaryWithControls d={d} posters={posters} onClose={onClose} />);
+  return slides;
+};
+
+const SummaryWithControls: React.FC<{ d: WrappedData; posters: PosterMap; onClose: () => void }> = ({ d, posters, onClose }) => {
+  const { goTo } = useStory();
+  const [note, setNote] = useState<string | null>(null);
+  const share = useCallback(async () => {
+    const message = wrappedShareText(d);
+    const nav = (typeof navigator !== 'undefined' ? navigator : undefined) as
+      { clipboard?: { writeText: (t: string) => Promise<void> } } | undefined;
+    try {
+      await Share.share({ title: `My ${d.year} on Sidetrack`, message });
+      return;
+    } catch {
+      // Web without a share sheet, or the user's browser blocked it: fall back to the clipboard.
     }
+    try {
+      if (Platform.OS === 'web' && nav?.clipboard) {
+        await nav.clipboard.writeText(message);
+        setNote('Copied your summary to the clipboard');
+        return;
+      }
+    } catch { /* fall through */ }
+    setNote('Sharing isn\u2019t available here');
+  }, [d]);
+  return <SummarySlide d={d} posters={posters} onShare={share} onReplay={() => goTo(0)} onClose={onClose} shareNote={note} />;
+};
 
-    // 4. Top rated shows
-    if (stats.highestRatedShows.length > 0) {
-        cards.push({
-            content: (
-                <View>
-                    <SectionTitle text="Your Top Shows" icon="tv-outline" />
-                    {stats.highestRatedShows.map((s, i) => (
-                        <RankRow key={i} rank={i + 1} text={s.name} subtext={`${s.avgRating}★ avg · ${s.episodeCount} eps rated`} color={COLORS.primary} />
-                    ))}
-                    <View style={cardStyles.statsGrid}>
-                        <StatValue value={stats.uniqueShowsWatched} label="Shows Watched" icon="tv-outline" color={COLORS.teal} />
-                        <StatValue value={stats.totalSeasonsStarted} label="Seasons" icon="layers-outline" color={COLORS.accent} />
-                    </View>
-                </View>
-            ),
-        });
-    }
-
-    // 5. Genre breakdown
-    if (stats.topGenres.length > 0) {
-        const genreColors = [COLORS.primary, COLORS.teal, COLORS.accent, COLORS.coral, COLORS.rating.mid, COLORS.accent, COLORS.teal, COLORS.coral, COLORS.primary, COLORS.text.secondary];
-        cards.push({
-            content: (
-                <View>
-                    <SectionTitle text="Genre Breakdown" icon="grid-outline" />
-                    <BarChart
-                        maxWidth={screenWidth - 120}
-                        data={stats.topGenres.slice(0, 8).map((g, i) => ({
-                            label: g.genre,
-                            value: g.count,
-                            color: genreColors[i % genreColors.length],
-                        }))}
-                    />
-                    {stats.genreByAvgRating.length > 0 && (
-                        <>
-                            <View style={{ marginTop: SPACING.l }} />
-                            <SectionTitle text="Genre You Rate Highest" icon="star-outline" />
-                            <RankRow rank={1} text={stats.genreByAvgRating[0].genre} subtext={`${stats.genreByAvgRating[0].avgRating}★ average`} color={COLORS.teal} />
-                            {stats.genreByAvgRating.length > 1 && (
-                                <RankRow rank={2} text={stats.genreByAvgRating[1].genre} subtext={`${stats.genreByAvgRating[1].avgRating}★ average`} />
-                            )}
-                        </>
-                    )}
-                </View>
-            ),
-        });
-    }
-
-    // 6. Rating distribution
-    const ratingEntries = Object.entries(stats.ratingDistribution)
-        .sort((a, b) => parseFloat(a[0]) - parseFloat(b[0]));
-    if (ratingEntries.length > 0) {
-        cards.push({
-            content: (
-                <View>
-                    <SectionTitle text="How You Rate" icon="star-outline" />
-                    <BarChart
-                        maxWidth={screenWidth - 120}
-                        data={ratingEntries.map(([rating, count]) => ({
-                            label: `${rating}★`,
-                            value: count,
-                            color: parseFloat(rating) >= 4 ? COLORS.teal : parseFloat(rating) >= 2.5 ? COLORS.primary : COLORS.coral,
-                        }))}
-                    />
-                    <View style={cardStyles.statsGrid}>
-                        <StatValue value={stats.avgMovieRating > 0 ? `${stats.avgMovieRating}★` : '—'} label="Avg Movie Rating" color={COLORS.primary} />
-                        <StatValue value={stats.avgEpisodeRating > 0 ? `${stats.avgEpisodeRating}★` : '—'} label="Avg Episode Rating" color={COLORS.teal} />
-                    </View>
-                </View>
-            ),
-        });
-    }
-
-    // 7. Streaks & timeline
-    cards.push({
-        content: (
-            <View style={cardStyles.centered}>
-                <Ionicons name="flame" size={48} color={COLORS.coral} style={{ marginBottom: SPACING.m }} />
-                <Text style={cardStyles.bigNumber}>{stats.longestStreak}</Text>
-                <Text style={cardStyles.bigLabel}>day streak</Text>
-                {stats.busiestDayOfWeek && (
-                    <View style={cardStyles.infoBox}>
-                        <Text style={cardStyles.infoBoxLabel}>Favorite day to watch</Text>
-                        <Text style={cardStyles.infoBoxValue}>{stats.busiestDayOfWeek.day}</Text>
-                        <Text style={cardStyles.infoBoxMeta}>{stats.busiestDayOfWeek.count} entries logged</Text>
-                    </View>
-                )}
-                {stats.busiestDay && (
-                    <View style={cardStyles.infoBox}>
-                        <Text style={cardStyles.infoBoxLabel}>Busiest single day</Text>
-                        <Text style={cardStyles.infoBoxValue}>{new Date(stats.busiestDay.date).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</Text>
-                        <Text style={cardStyles.infoBoxMeta}>{stats.busiestDay.count} things watched</Text>
-                    </View>
-                )}
-                {stats.avgPerWeek > 0 && (
-                    <View style={cardStyles.infoBox}>
-                        <Text style={cardStyles.infoBoxLabel}>Average per week</Text>
-                        <Text style={cardStyles.infoBoxValue}>{stats.avgPerWeek}</Text>
-                    </View>
-                )}
-            </View>
-        ),
-    });
-
-    // 8. Monthly activity
-    const monthEntries = Object.entries(stats.monthlyActivity).sort((a, b) => a[0].localeCompare(b[0]));
-    if (monthEntries.length > 0) {
-        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        cards.push({
-            content: (
-                <View>
-                    <SectionTitle text="Monthly Activity" icon="calendar-outline" />
-                    <BarChart                        maxWidth={screenWidth - 120}                        data={monthEntries.slice(-12).map(([key, count]) => ({
-                            label: months[parseInt(key.split('-')[1]) - 1] || key,
-                            value: count,
-                            color: COLORS.teal,
-                        }))}
-                    />
-                    {stats.busiestMonth && (
-                        <View style={[cardStyles.infoBox, { marginTop: SPACING.l }]}>
-                            <Text style={cardStyles.infoBoxLabel}>Your peak month</Text>
-                            <Text style={cardStyles.infoBoxValue}>{stats.busiestMonth.month}</Text>
-                            <Text style={cardStyles.infoBoxMeta}>{stats.busiestMonth.count} things watched</Text>
-                        </View>
-                    )}
-                </View>
-            ),
-        });
-    }
-
-    // 9. TV deep-dive
-    if (stats.showsWithMostEpisodes.length > 0) {
-        cards.push({
-            content: (
-                <View>
-                    <SectionTitle text="Most Watched Shows" icon="tv-outline" />
-                    {stats.showsWithMostEpisodes.map((s, i) => (
-                        <RankRow key={i} rank={i + 1} text={s.name} subtext={`${s.count} episodes`} color={COLORS.teal} />
-                    ))}
-                    {stats.fastestBinge && (
-                        <View style={[cardStyles.infoBox, { marginTop: SPACING.l }]}>
-                            <Text style={cardStyles.infoBoxLabel}>Fastest binge</Text>
-                            <Text style={cardStyles.infoBoxValue}>{stats.fastestBinge.name}</Text>
-                            <Text style={cardStyles.infoBoxMeta}>{stats.fastestBinge.episodes} episodes in {stats.fastestBinge.days} day{stats.fastestBinge.days !== 1 ? 's' : ''}</Text>
-                        </View>
-                    )}
-                </View>
-            ),
-        });
-    }
-
-    // 10. Movies deep-dive
-    if (stats.totalMovies > 0) {
-        const decadeEntries = Object.entries(stats.decadeBreakdown).sort((a, b) => a[0].localeCompare(b[0]));
-        cards.push({
-            content: (
-                <View>
-                    <SectionTitle text="Movie Time Machine" icon="film-outline" />
-                    {decadeEntries.length > 0 && (
-                        <BarChart
-                            maxWidth={screenWidth - 120}
-                            data={decadeEntries.map(([decade, count]) => ({
-                                label: decade,
-                                value: count,
-                                color: COLORS.accent,
-                            }))}
-                        />
-                    )}
-                    <View style={cardStyles.statsGrid}>
-                        {stats.oldestMovie && <StatValue value={stats.oldestMovie.year.toString()} label={stats.oldestMovie.title} color={COLORS.primary} />}
-                        {stats.newestMovie && <StatValue value={stats.newestMovie.year.toString()} label={stats.newestMovie.title} color={COLORS.teal} />}
-                    </View>
-                    {stats.rewatchCount > 0 && (
-                        <View style={[cardStyles.infoBox, { marginTop: SPACING.m }]}>
-                            <Text style={cardStyles.infoBoxLabel}>Rewatches</Text>
-                            <Text style={cardStyles.infoBoxValue}>{stats.rewatchCount} rewatch{stats.rewatchCount !== 1 ? 'es' : ''}{stats.mostRewatched ? ` · most: ${stats.mostRewatched.title} (${stats.mostRewatched.times}×)` : ''}</Text>
-                        </View>
-                    )}
-                </View>
-            ),
-        });
-    }
-
-    // 11. Social / engagement
-    cards.push({
-        content: (
-            <View>
-                <SectionTitle text="Your Engagement" icon="heart-outline" />
-                <View style={cardStyles.statsGrid}>
-                    <StatValue value={stats.totalLikes} label="Likes Given" icon="heart" color={COLORS.coral} />
-                    <StatValue value={stats.totalFavorites} label="Favorites" icon="star" color={COLORS.primary} />
-                    <StatValue value={`${stats.likeRatio}%`} label="Like Ratio" icon="thumbs-up-outline" color={COLORS.teal} />
-                </View>
-                {stats.totalReviews > 0 && (
-                    <View style={cardStyles.infoBox}>
-                        <Text style={cardStyles.infoBoxLabel}>Reviews written</Text>
-                        <Text style={cardStyles.infoBoxValue}>{stats.totalReviews}</Text>
-                        <Text style={cardStyles.infoBoxMeta}>Average {stats.avgReviewLength} characters each</Text>
-                    </View>
-                )}
-                {stats.topTags.length > 0 && (
-                    <>
-                        <View style={{ marginTop: SPACING.m }} />
-                        <Text style={cardStyles.infoBoxLabel}>Your top tags</Text>
-                        <View style={cardStyles.tagCloud}>
-                            {stats.topTags.slice(0, 6).map((t, i) => (
-                                <View key={i} style={cardStyles.tagChip}>
-                                    <Text style={cardStyles.tagText}>{t.tag} ({t.count})</Text>
-                                </View>
-                            ))}
-                        </View>
-                    </>
-                )}
-            </View>
-        ),
-    });
-
-    // 12. Personality card
-    cards.push({
-        content: (
-            <View style={cardStyles.centered}>
-                <Ionicons name={({
-                    'The Newcomer': 'leaf-outline',
-                    'The Binger': 'tv-outline',
-                    'The Critic': 'eye-outline',
-                    'The Enthusiast': 'sparkles-outline',
-                    'The Explorer': 'compass-outline',
-                    'The Reviewer': 'create-outline',
-                    'The Marathon Runner': 'speedometer-outline',
-                    'The Cinephile': 'film-outline',
-                    'The Balanced Viewer': 'scale-outline',
-                } as any)[stats.personalityType.label] || 'person-outline'} size={64} color={COLORS.primary} style={{ marginBottom: SPACING.m }} />
-                <Text style={cardStyles.personalityLabel}>You are</Text>
-                <Text style={cardStyles.personalityTitle}>{stats.personalityType.label}</Text>
-                <Text style={cardStyles.personalityDesc}>{stats.personalityType.description}</Text>
-            </View>
-        ),
-    });
-
-    // 13. Summary
-    cards.push({
-        content: (
-            <View style={cardStyles.centered}>
-                <Ionicons name="analytics-outline" size={48} color={COLORS.primary} style={{ marginBottom: SPACING.m }} />
-                <Text style={cardStyles.sectionTitle}>Full Summary</Text>
-                <View style={cardStyles.summaryGrid}>
-                    <SummaryRow icon="film" label="Movies" value={stats.totalMovies.toString()} />
-                    <SummaryRow icon="tv" label="Episodes" value={stats.totalEpisodes.toString()} />
-                    <SummaryRow icon="time" label="Hours" value={stats.totalHoursWatched.toString()} />
-                    <SummaryRow icon="flame" label="Best Streak" value={`${stats.longestStreak} days`} />
-                    <SummaryRow icon="star" label="Avg Movie Rating" value={stats.avgMovieRating > 0 ? `${stats.avgMovieRating}★` : '—'} />
-                    <SummaryRow icon="heart" label="Likes" value={stats.totalLikes.toString()} />
-                    <SummaryRow icon="albums" label="Shows" value={stats.uniqueShowsWatched.toString()} />
-                    <SummaryRow icon="layers" label="Seasons" value={stats.totalSeasonsStarted.toString()} />
-                    {stats.topGenres.length > 0 && <SummaryRow icon="musical-notes" label="Top Genre" value={stats.topGenres[0].genre} />}
-                </View>
-                <Text style={[cardStyles.swipeHint, { marginTop: SPACING.l }]}>That's a wrap!</Text>
-            </View>
-        ),
-    });
-
-    return cards;
-}
-
-const SummaryRow: React.FC<{ icon: string; label: string; value: string }> = ({ icon, label, value }) => (
-    <View style={cardStyles.summaryRow}>
-        <Ionicons name={icon as any} size={16} color={COLORS.primary} />
-        <Text style={cardStyles.summaryLabel}>{label}</Text>
-        <Text style={cardStyles.summaryValue}>{value}</Text>
+const EmptyWrapped: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={styles.empty}>
+      <AuroraBackground palette={P.intro} />
+      <TouchableOpacity onPress={onClose} style={[styles.close, { top: insets.top + SPACING.s }]} accessibilityRole="button" accessibilityLabel="Close">
+        <Ionicons name="close" size={22} color="#fff" />
+      </TouchableOpacity>
+      <Rise from="zoom"><Ionicons name="sparkles" size={56} color="#C8A555" /></Rise>
+      <Rise delay={150}><Text style={styles.emptyTitle}>Your Wrapped starts with one log</Text></Rise>
+      <Rise delay={300}>
+        <Text style={styles.emptyBody}>Log a movie or an episode and your year in review builds itself: hours, genres, top picks and your viewer persona.</Text>
+      </Rise>
+      <Rise delay={450}>
+        <TouchableOpacity onPress={onClose} style={styles.emptyBtn} accessibilityRole="button">
+          <Text style={styles.emptyBtnText}>Start logging</Text>
+        </TouchableOpacity>
+      </Rise>
     </View>
-);
-
-// â”€â”€ Styles â”€â”€
+  );
+};
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: COLORS.background,
-    },
-    loadingContainer: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        gap: SPACING.m,
-    },
-    loadingText: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.body,
-        fontSize: 16,
-        marginTop: SPACING.s,
-    },
-    emptyTitle: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.display,
-        fontSize: 24,
-        marginTop: SPACING.m,
-    },
-    emptySubtitle: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.body,
-        fontSize: 15,
-        textAlign: 'center',
-        paddingHorizontal: SPACING.xl,
-        marginTop: SPACING.s,
-    },
-    closeBtn: {
-        marginTop: SPACING.l,
-        paddingHorizontal: SPACING.l,
-        paddingVertical: SPACING.m,
-        borderRadius: BORDER_RADIUS.round,
-        backgroundColor: COLORS.primary,
-    },
-    closeBtnText: {
-        color: COLORS.text.inverse,
-        fontFamily: FONTS.heading,
-        fontSize: 15,
-    },
-    cardWrapper: {
-        flex: 1,
-    },
-    cardScrollContent: {
-        flex: 1,
-    },
-    cardContentContainer: {
-        paddingHorizontal: CARD_PADDING,
-        paddingTop: CONFIG.LAYOUT.WRAPPED_CONTENT_PADDING_TOP,
-        paddingBottom: CONFIG.LAYOUT.TAB_BAR_FULL_HEIGHT,
-    },
-    closeButton: {
-        position: 'absolute',
-        right: SPACING.m,
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        backgroundColor: COLORS.overlay.light,
-        justifyContent: 'center',
-        alignItems: 'center',
-        zIndex: 10,
-        borderWidth: 1,
-        borderColor: COLORS.borderLight,
-    },
-    dotsContainer: {
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        flexDirection: 'row',
-        justifyContent: 'center',
-        gap: SPACING.s,
-    },
-    dot: {
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-        backgroundColor: COLORS.white.alpha20,
-    },
-    dotActive: {
-        backgroundColor: COLORS.primary,
-        width: 18,
-    },
-    pageCounter: {
-        position: 'absolute',
-        left: SPACING.m,
-        zIndex: 10,
-    },
-    pageCounterText: {
-        color: COLORS.text.muted,
-        fontFamily: FONTS.mono,
-        fontSize: 13,
-    },
-});
-
-const cardStyles = StyleSheet.create({
-    centered: {
-        alignItems: 'center',
-        gap: SPACING.s,
-    },
-    heroEmoji: {
-        fontSize: 56,
-        marginBottom: SPACING.m,
-    },
-    heroTitle: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.display,
-        fontSize: 36,
-        textAlign: 'center',
-        lineHeight: 44,
-    },
-    heroSubtitle: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.body,
-        fontSize: 16,
-        textAlign: 'center',
-        marginTop: SPACING.xs,
-    },
-    heroStatsRow: {
-        flexDirection: 'row',
-        gap: SPACING.xl,
-        marginTop: SPACING.xl,
-    },
-    swipeHint: {
-        color: COLORS.text.muted,
-        fontFamily: FONTS.body,
-        fontSize: 14,
-        marginTop: SPACING.xl,
-    },
-    bigNumber: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.display,
-        fontSize: 72,
-        lineHeight: 80,
-    },
-    bigLabel: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.bodyMedium,
-        fontSize: 20,
-        marginBottom: SPACING.m,
-    },
-    funFact: {
-        color: COLORS.primary,
-        fontFamily: FONTS.body,
-        fontSize: 15,
-        textAlign: 'center',
-        marginBottom: SPACING.l,
-        paddingHorizontal: SPACING.m,
-        lineHeight: 22,
-    },
-    infoBox: {
-        backgroundColor: COLORS.white.alpha06,
-        borderRadius: BORDER_RADIUS.m,
-        paddingHorizontal: SPACING.m,
-        paddingVertical: SPACING.m,
-        marginTop: SPACING.s,
-        width: '100%',
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: COLORS.white.alpha06,
-    },
-    infoBoxLabel: {
-        color: COLORS.text.muted,
-        fontFamily: FONTS.mono,
-        fontSize: 11,
-        letterSpacing: LETTER_SPACING.wider,
-        textTransform: 'uppercase',
-        marginBottom: 4,
-    },
-    infoBoxValue: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.display,
-        fontSize: 20,
-        textAlign: 'center',
-    },
-    infoBoxMeta: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.body,
-        fontSize: 13,
-        marginTop: SPACING.xxs,
-    },
-    sectionTitleRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: SPACING.s,
-        marginBottom: SPACING.m,
-    },
-    emoji: {
-        fontSize: 24,
-    },
-    sectionTitle: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.display,
-        fontSize: 22,
-    },
-    statItem: {
-        alignItems: 'center',
-        gap: SPACING.xxs,
-    },
-    statValue: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.display,
-        fontSize: 28,
-    },
-    statLabel: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.body,
-        fontSize: 12,
-        textAlign: 'center',
-    },
-    statsGrid: {
-        flexDirection: 'row',
-        justifyContent: 'space-around',
-        marginTop: SPACING.l,
-        paddingVertical: SPACING.m,
-    },
-    rankRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: SPACING.m,
-        paddingVertical: SPACING.s,
-        borderBottomWidth: 1,
-        borderBottomColor: COLORS.white.alpha06,
-    },
-    rankNumber: {
-        color: COLORS.primary,
-        fontFamily: FONTS.display,
-        fontSize: 24,
-        width: 30,
-    },
-    rankTextWrap: {
-        flex: 1,
-        gap: SPACING.xxs,
-    },
-    rankText: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.heading,
-        fontSize: 15,
-    },
-    rankSubtext: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.body,
-        fontSize: 12,
-    },
-    barChart: {
-        gap: SPACING.s,
-    },
-    barRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: SPACING.s,
-    },
-    barLabel: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.bodyMedium,
-        fontSize: 12,
-        width: 60,
-        textAlign: 'right',
-    },
-    barTrack: {
-        flex: 1,
-        height: 16,
-        backgroundColor: COLORS.white.alpha06,
-        borderRadius: 8,
-        overflow: 'hidden',
-    },
-    barFill: {
-        height: '100%',
-        borderRadius: 8,
-        minWidth: 4,
-    },
-    barValue: {
-        color: COLORS.text.muted,
-        fontFamily: FONTS.mono,
-        fontSize: 12,
-        width: 30,
-    },
-    personalityLabel: {
-        color: COLORS.text.muted,
-        fontFamily: FONTS.mono,
-        fontSize: 14,
-        letterSpacing: LETTER_SPACING.widest,
-        textTransform: 'uppercase',
-        marginBottom: SPACING.xs,
-    },
-    personalityTitle: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.display,
-        fontSize: 36,
-        textAlign: 'center',
-        lineHeight: 44,
-    },
-    personalityDesc: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.body,
-        fontSize: 16,
-        textAlign: 'center',
-        lineHeight: 24,
-        marginTop: SPACING.m,
-        paddingHorizontal: SPACING.m,
-    },
-    tagCloud: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: SPACING.s,
-        marginTop: SPACING.s,
-    },
-    tagChip: {
-        paddingHorizontal: SPACING.ms,
-        paddingVertical: SPACING.xs,
-        borderRadius: BORDER_RADIUS.round,
-        backgroundColor: COLORS.white.alpha08,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: COLORS.white.alpha10,
-    },
-    tagText: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.bodyMedium,
-        fontSize: 13,
-    },
-    summaryGrid: {
-        width: '100%',
-        marginTop: SPACING.m,
-        gap: SPACING.xs,
-    },
-    summaryRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: SPACING.s,
-        paddingVertical: SPACING.s,
-        borderBottomWidth: 1,
-        borderBottomColor: COLORS.white.alpha06,
-    },
-    summaryLabel: {
-        color: COLORS.text.secondary,
-        fontFamily: FONTS.body,
-        fontSize: 14,
-        flex: 1,
-    },
-    summaryValue: {
-        color: COLORS.text.primary,
-        fontFamily: FONTS.heading,
-        fontSize: 15,
-    },
+  overlay: { ...StyleSheet.absoluteFillObject, zIndex: 100, backgroundColor: '#050508' },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: SPACING.xl, gap: SPACING.m },
+  close: { position: 'absolute', right: SPACING.m, width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.25)' },
+  emptyTitle: { fontFamily: FONTS.display, fontSize: 28, lineHeight: 34, color: '#fff', textAlign: 'center' },
+  emptyBody: { fontFamily: FONTS.body, fontSize: 15, lineHeight: 22, color: 'rgba(255,255,255,0.72)', textAlign: 'center' },
+  emptyBtn: { marginTop: SPACING.s, height: 48, paddingHorizontal: 28, borderRadius: 24, backgroundColor: '#fff', justifyContent: 'center' },
+  emptyBtnText: { fontFamily: FONTS.heading, fontSize: 16, color: '#07070B' },
 });

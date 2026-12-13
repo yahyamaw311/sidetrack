@@ -1,5 +1,3 @@
-import { Platform } from 'react-native';
-
 export const CONFIG = {
   LAYOUT: {
     ANDROID_STATUS_BAR_HEIGHT: 44,
@@ -19,10 +17,6 @@ export const CONFIG = {
     ICON_SIZE: { xs: 12, s: 16, m: 20, l: 24, xl: 36, xxl: 48 },
     // Deprecated: use useSafeAreaInsets() from react-native-safe-area-context instead
     MODAL_PADDING_TOP: 0,
-    WRAPPED_CONTENT_PADDING_TOP: Platform.OS === 'ios' ? 100 : 80,
-    WRAPPED_CLOSE_BUTTON_TOP: Platform.OS === 'ios' ? 56 : 40,
-    WRAPPED_DOTS_BOTTOM: Platform.OS === 'ios' ? 50 : 30,
-    WRAPPED_COUNTER_TOP: Platform.OS === 'ios' ? 60 : 44,
   },
   TIMING: {
     DEBOUNCE_DELAY: 500,
@@ -48,10 +42,5 @@ export const CONFIG = {
     TMDB_IMAGE_BASE: 'https://image.tmdb.org/t/p/',
 
   },
-  WRAPPED_UNLOCK_MONTH: 11, // December (0-indexed)
-  WRAPPED_UNLOCK_DAY: 15,
 };
 
-export const getWrappedUnlockDate = (year: number) => {
-  return new Date(year, CONFIG.WRAPPED_UNLOCK_MONTH, CONFIG.WRAPPED_UNLOCK_DAY);
-};
