@@ -38,7 +38,14 @@ export interface WrappedStats {
     oldestMovie: { title: string; year: number } | null;
     newestMovie: { title: string; year: number } | null;
     avgMovieRuntime: number;
+    /** Logs the user explicitly marked as rewatches (movies + episodes). */
     rewatchCount: number;
+    movieRewatchCount: number;
+    episodeRewatchCount: number;
+    /** Distinct movies, i.e. not counting rewatches twice. */
+    uniqueMovies: number;
+    /** The most rewatched title, if anything was rewatched. */
+    mostRewatched: { title: string; times: number } | null;
     // Social / engagement
     totalLikes: number;
     totalFavorites: number;
@@ -153,23 +160,22 @@ export { computeStreak, getDecade, getFunTimeEquivalent, determinePersonality };
 
 // ── Main computation ──
 
-export const StatsService = {
-    computeWrapped: async (
-        year?: number,
-        preloadedData?: {
-            movies?: WatchedMovie[];
-            episodes?: WatchedEpisode[];
-            favoriteMovieCount?: number;
-            favoriteEpisodeCount?: number;
-            watchlistCount?: number;
-        }
-    ): Promise<WrappedStats> => {
-        const allMovies = preloadedData?.movies ?? await StorageProvider.getWatchedMovies();
-        const allEpisodes = preloadedData?.episodes ?? await StorageProvider.getAllWatchedEpisodes();
-        // Use preloaded counts when available; fall back to storage reads
-        const favoriteMoviesCount = preloadedData?.favoriteMovieCount ?? (await StorageProvider.getAllFavoriteMovies()).length;
-        const favoriteEpisodesCount = preloadedData?.favoriteEpisodeCount ?? (await StorageProvider.getAllFavorites()).length;
-        const totalFavorites = favoriteMoviesCount + favoriteEpisodesCount;
+export interface StatsInput {
+    movies: WatchedMovie[];
+    episodes: WatchedEpisode[];
+    favoriteMovieCount: number;
+    favoriteEpisodeCount: number;
+}
+
+/**
+ * Pure, synchronous stats computation — safe to call inside useMemo.
+ * Every log counts (rewatches included); `rewatchCount` only counts logs the
+ * user explicitly marked as rewatches.
+ */
+export const computeFromData = (year: number | undefined, input: StatsInput): WrappedStats => {
+        const allMovies = input.movies;
+        const allEpisodes = input.episodes;
+        const totalFavorites = input.favoriteMovieCount + input.favoriteEpisodeCount;
 
         // Filter to the requested year (by watchedDate)
         const isInYear = (dateStr: string) => {
@@ -383,10 +389,24 @@ export const StatsService = {
         const movieRuntimes = movies.filter(m => m.runtime > 0).map(m => m.runtime);
         const avgMovieRuntime = movieRuntimes.length > 0 ? Math.round(movieRuntimes.reduce((s, r) => s + r, 0) / movieRuntimes.length) : 0;
 
-        // Rewatch detection: same movieId appearing multiple times
-        const movieIdCounts: Record<number, number> = {};
-        movies.forEach(m => { movieIdCounts[m.movieId] = (movieIdCounts[m.movieId] || 0) + 1; });
-        const rewatchCount = Object.values(movieIdCounts).filter(c => c > 1).reduce((sum, c) => sum + c - 1, 0);
+        // Rewatches: only logs the user explicitly flagged count. Every log
+        // (first watch or rewatch) already counts in totals, hours and streaks.
+        const movieRewatchCount = movies.filter(m => m.rewatch).length;
+        const episodeRewatchCount = episodes.filter(e => e.rewatch).length;
+        const rewatchCount = movieRewatchCount + episodeRewatchCount;
+        const uniqueMovies = new Set(movies.map(m => m.movieId)).size;
+        const rewatchTally = new Map<string, { title: string; times: number }>();
+        movies.filter(m => m.rewatch).forEach(m => {
+            const key = `m${m.movieId}`;
+            const cur = rewatchTally.get(key) ?? { title: m.title, times: 0 };
+            rewatchTally.set(key, { ...cur, times: cur.times + 1 });
+        });
+        episodes.filter(e => e.rewatch).forEach(e => {
+            const key = `s${e.seriesId}`;
+            const cur = rewatchTally.get(key) ?? { title: e.seriesName || `Show ${e.seriesId}`, times: 0 };
+            rewatchTally.set(key, { ...cur, times: cur.times + 1 });
+        });
+        const mostRewatched = [...rewatchTally.values()].sort((a, b) => b.times - a.times)[0] ?? null;
 
         // ── Social / engagement ──
         const totalLikes = movies.filter(m => m.liked).length + episodes.filter(e => e.liked).length;
@@ -427,9 +447,29 @@ export const StatsService = {
             topGenres, genreByAvgRating,
             longestStreak, busiestDayOfWeek, firstLog, lastLog, monthlyActivity,
             uniqueShowsWatched, showsWithMostEpisodes, fastestBinge, totalSeasonsStarted,
-            decadeBreakdown, oldestMovie, newestMovie, avgMovieRuntime, rewatchCount,
+            decadeBreakdown, oldestMovie, newestMovie, avgMovieRuntime,
+            rewatchCount, movieRewatchCount, episodeRewatchCount, uniqueMovies, mostRewatched,
             totalLikes, totalFavorites, likeRatio, totalReviews, avgReviewLength, topTags,
             personalityType, funTimeEquivalent, totalEntries,
         };
-    },
+};
+
+export const StatsService = {
+    computeFromData,
+    /** Async wrapper that can load anything not preloaded from storage. */
+    computeWrapped: async (
+        year?: number,
+        preloadedData?: {
+            movies?: WatchedMovie[];
+            episodes?: WatchedEpisode[];
+            favoriteMovieCount?: number;
+            favoriteEpisodeCount?: number;
+            watchlistCount?: number;
+        }
+    ): Promise<WrappedStats> => computeFromData(year, {
+        movies: preloadedData?.movies ?? await StorageProvider.getWatchedMovies(),
+        episodes: preloadedData?.episodes ?? await StorageProvider.getAllWatchedEpisodes(),
+        favoriteMovieCount: preloadedData?.favoriteMovieCount ?? (await StorageProvider.getAllFavoriteMovies()).length,
+        favoriteEpisodeCount: preloadedData?.favoriteEpisodeCount ?? (await StorageProvider.getAllFavorites()).length,
+    }),
 };

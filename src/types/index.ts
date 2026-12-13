@@ -108,7 +108,13 @@ export interface EpisodeDetailData extends Episode {
 
 // User Data / Storage Types
 
+/**
+ * A single diary entry for an episode. One episode can have several entries,
+ * but only when every entry after the first was explicitly logged as a rewatch.
+ */
 export interface WatchedEpisode {
+  /** Unique, stable id of this log entry (one episode may have several logs). */
+  logId: string;
   episodeId: number;
   seriesId: number;
   seriesName?: string;
@@ -121,6 +127,7 @@ export interface WatchedEpisode {
   liked?: boolean;
   review?: string;
   tags?: string[];
+  /** True only when the user explicitly logged this entry as a rewatch. */
   rewatch?: boolean;
   noSpoilers?: boolean;
   runtime?: number; // episode runtime in minutes
@@ -142,8 +149,13 @@ export interface QueuedItem {
   itemType: 'tv' | 'movie';
 }
 
-// Watched Movie (for History)
+/**
+ * A single diary entry for a movie. One movie can have several entries,
+ * but only when every entry after the first was explicitly logged as a rewatch.
+ */
 export interface WatchedMovie {
+  /** Unique, stable id of this log entry (one movie may have several logs). */
+  logId: string;
   movieId: number;
   title: string;
   posterPath: string | null;
@@ -157,8 +169,38 @@ export interface WatchedMovie {
   liked?: boolean;
   review?: string;
   tags?: string[];
+  /** True only when the user explicitly logged this entry as a rewatch. */
   rewatch?: boolean;
   noSpoilers?: boolean;
+}
+
+/** The user-editable fields of a log entry, as collected by the log sheet. */
+export interface LogFormData {
+  rating: number | null;
+  liked: boolean;
+  review: string;
+  tags: string;
+  rewatch: boolean;
+  noSpoilers: boolean;
+  watchedDate: Date;
+}
+
+/** How the log sheet was opened. */
+export type LogSheetMode = 'new' | 'rewatch' | 'edit';
+
+/** A portable snapshot of all user data, used for export / import. */
+export interface BackupFile {
+  app: 'sidetrack';
+  schemaVersion: number;
+  exportedAt: string;
+  data: {
+    watchedMovies: WatchedMovie[];
+    watchedEpisodes: WatchedEpisode[];
+    watchlist: QueuedItem[];
+    favoriteMovies: FavoriteMovie[];
+    favoriteEpisodeIds: number[];
+    currentlyWatching: CurrentlyWatchingItem[];
+  };
 }
 
 export interface FavoriteMovie {
@@ -168,8 +210,3 @@ export interface FavoriteMovie {
   addedDate: string;
 }
 
-export interface UserProgress {
-  watchedEpisodes: Record<number, WatchedEpisode>; // Keyed by episodeId
-  favorites: Record<number, boolean>; // Keyed by episodeId (or seriesId depending on reqs, assuming episodes based on prompt)
-  watchlist: Record<number, QueuedItem>; // Keyed by seriesId
-}

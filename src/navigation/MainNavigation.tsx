@@ -47,6 +47,9 @@ export const MainNavigation = () => {
   const historyBackRef = useRef<(() => boolean) | null>(null);
   // Ref for the DiscoveryScreen back handler
   const discoveryBackRef = useRef<(() => boolean) | null>(null);
+  // Stable registration callbacks (inline lambdas re-ran child effects every render)
+  const registerHistoryBack = useCallback((fn: (() => boolean) | null) => { historyBackRef.current = fn; }, []);
+  const registerDiscoveryBack = useCallback((fn: (() => boolean) | null) => { discoveryBackRef.current = fn; }, []);
 
   const animateDetailIn = useCallback((show: SearchResult) => {
     setSelectedShow(show);
@@ -273,7 +276,7 @@ export const MainNavigation = () => {
       {/* Tab screens — lazy mounted, each wrapped in its own ErrorBoundary */}
       <View style={[styles.tabScreen, activeTab !== 'Explore' && styles.tabScreenHidden]}>
         <ErrorBoundary fallbackLabel="Explore">
-          <DiscoveryScreen onSelectShow={handleSelectShow} onBackRef={(fn: (() => boolean) | null) => { discoveryBackRef.current = fn; }} />
+          <DiscoveryScreen onSelectShow={handleSelectShow} onBackRef={registerDiscoveryBack} />
         </ErrorBoundary>
       </View>
       {mountedTabs.has('Watchlist') && (
@@ -286,7 +289,7 @@ export const MainNavigation = () => {
       {mountedTabs.has('Log') && (
         <View style={[styles.tabScreen, activeTab !== 'Log' && styles.tabScreenHidden]}>
           <ErrorBoundary fallbackLabel="Watch Log">
-            <HistoryScreen key={historyKey} onSelectMovie={handleSelectFromHistory} onSelectShow={handleSelectShowFromHistory} onOpenWrapped={handleOpenWrapped} onBackRef={(fn: (() => boolean) | null) => { historyBackRef.current = fn; }} />
+            <HistoryScreen key={historyKey} onSelectMovie={handleSelectFromHistory} onSelectShow={handleSelectShowFromHistory} onOpenWrapped={handleOpenWrapped} onBackRef={registerHistoryBack} />
           </ErrorBoundary>
         </View>
       )}

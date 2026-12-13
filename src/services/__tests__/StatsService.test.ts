@@ -3,7 +3,7 @@ jest.mock('../../contexts/ErrorNotifier', () => ({
   notifyErrorGlobal: jest.fn(),
 }));
 
-import { computeStreak, getDecade, getFunTimeEquivalent, determinePersonality } from '../StatsService';
+import { StatsService, computeStreak, getDecade, getFunTimeEquivalent, determinePersonality } from '../StatsService';
 import { WatchedMovie, WatchedEpisode } from '../../types';
 
 // ── computeStreak ──
@@ -101,14 +101,14 @@ describe('getFunTimeEquivalent', () => {
 
 describe('determinePersonality', () => {
   const makeMovie = (overrides: Partial<WatchedMovie> = {}): WatchedMovie => ({
-    movieId: 1, title: 'M', posterPath: null, backdropPath: null,
+    logId: 'm', movieId: 1, title: 'M', posterPath: null, backdropPath: null,
     rating: 3, watchedDate: '2025-01-01', runtime: 120,
     releaseDate: '2024-01-01', genres: [], overview: '',
     ...overrides,
   });
 
   const makeEpisode = (overrides: Partial<WatchedEpisode> = {}): WatchedEpisode => ({
-    episodeId: 1, seriesId: 1, seasonNumber: 1, episodeNumber: 1,
+    logId: 'e', episodeId: 1, seriesId: 1, seasonNumber: 1, episodeNumber: 1,
     rating: 3, watchedDate: '2025-01-01',
     ...overrides,
   });
@@ -148,5 +148,27 @@ describe('determinePersonality', () => {
     const episodes = [makeEpisode()];
     const result = determinePersonality({}, movies, episodes);
     expect(result.label).toBe('The Cinephile');
+  });
+});
+
+// ── Rewatch counting ──
+
+describe('computeWrapped rewatches', () => {
+  const movie = (logId: string, movieId: number, rewatch = false): WatchedMovie => ({
+    logId, movieId, title: `Movie ${movieId}`, posterPath: null, backdropPath: null,
+    rating: 4, watchedDate: '2025-05-01T12:00:00.000Z', runtime: 100,
+    releaseDate: '2020-01-01', genres: [], overview: '', rewatch,
+  });
+
+  it('counts every log in totals but only explicitly flagged logs as rewatches', async () => {
+    const movies = [movie('a', 1), movie('b', 1, true), movie('c', 2), movie('legacy-dupe', 2)];
+    const stats = await StatsService.computeWrapped(undefined, {
+      movies, episodes: [], favoriteMovieCount: 0, favoriteEpisodeCount: 0,
+    });
+    expect(stats.totalMovies).toBe(4);       // every log counts
+    expect(stats.uniqueMovies).toBe(2);
+    expect(stats.rewatchCount).toBe(1);      // only the flagged one
+    expect(stats.mostRewatched).toEqual({ title: 'Movie 1', times: 1 });
+    expect(stats.totalHoursWatched).toBeCloseTo(400 / 60, 1);
   });
 });

@@ -5,19 +5,21 @@ jest.mock('../../contexts/ErrorNotifier', () => ({
   notifyErrorGlobal: jest.fn(),
 }));
 
-import { StorageProvider } from '../StorageProvider';
+import { StorageProvider, STORAGE_KEYS, SCHEMA_VERSION } from '../StorageProvider';
 import { WatchedEpisode, WatchedMovie, QueuedItem, SearchResult } from '../../types';
 
 const store = (AsyncStorage as any).__store as Map<string, string>;
 
 beforeEach(async () => {
   store.clear();
+  StorageProvider.__resetMemoryCache();
   jest.clearAllMocks();
 });
 
 // ── Helper factories ──
 
 const makeEpisode = (overrides: Partial<WatchedEpisode> = {}): WatchedEpisode => ({
+  logId: 'ep-log-1',
   episodeId: 1001,
   seriesId: 42,
   seriesName: 'Test Show',
@@ -30,6 +32,7 @@ const makeEpisode = (overrides: Partial<WatchedEpisode> = {}): WatchedEpisode =>
 });
 
 const makeMovie = (overrides: Partial<WatchedMovie> = {}): WatchedMovie => ({
+  logId: 'movie-log-1',
   movieId: 500,
   title: 'Test Movie',
   posterPath: '/poster.jpg',
@@ -57,69 +60,78 @@ const makeQueuedItem = (overrides: Partial<QueuedItem> = {}): QueuedItem => ({
 describe('StorageProvider', () => {
   // --- Episodes ---
   describe('Episodes', () => {
-    it('marks an episode as watched and retrieves it', async () => {
-      const ep = makeEpisode();
-      await StorageProvider.markEpisodeAsWatched(ep);
+    it('saves an episode log and retrieves it', async () => {
+      await StorageProvider.saveEpisodeLog(makeEpisode());
 
-      const all = await StorageProvider.getWatchedEpisodesForShow(42);
-      expect(all).toHaveLength(1);
-      expect(all[0].episodeId).toBe(1001);
+      const logs = await StorageProvider.getEpisodeLogs(1001);
+      expect(logs).toHaveLength(1);
+      expect(logs[0].episodeId).toBe(1001);
     });
 
-    it('updates an existing episode when marking again', async () => {
+    it('saving the same logId again updates in place', async () => {
       const ep = makeEpisode({ rating: 3 });
-      await StorageProvider.markEpisodeAsWatched(ep);
-      await StorageProvider.markEpisodeAsWatched({ ...ep, rating: 5 });
+      await StorageProvider.saveEpisodeLog(ep);
+      await StorageProvider.saveEpisodeLog({ ...ep, rating: 5 });
 
-      const all = await StorageProvider.getWatchedEpisodesForShow(42);
-      expect(all).toHaveLength(1);
-      expect(all[0].rating).toBe(5);
+      const logs = await StorageProvider.getEpisodeLogs(1001);
+      expect(logs).toHaveLength(1);
+      expect(logs[0].rating).toBe(5);
     });
 
-    it('removes a watched episode', async () => {
-      const ep = makeEpisode();
-      await StorageProvider.markEpisodeAsWatched(ep);
-      await StorageProvider.removeWatchedEpisode(42, 1001);
+    it('keeps separate logs for a rewatch of the same episode', async () => {
+      await StorageProvider.saveEpisodeLog(makeEpisode({ logId: 'a' }));
+      await StorageProvider.saveEpisodeLog(makeEpisode({ logId: 'b', rewatch: true, watchedDate: '2025-06-01T12:00:00.000Z' }));
 
-      const all = await StorageProvider.getWatchedEpisodesForShow(42);
-      expect(all).toHaveLength(0);
+      const logs = await StorageProvider.getEpisodeLogs(1001);
+      expect(logs.map(l => l.logId)).toEqual(['b', 'a']); // newest first
     });
 
-    it('getAllWatchedEpisodes returns episodes from partitioned storage', async () => {
-      await StorageProvider.markEpisodeAsWatched(makeEpisode({ episodeId: 1, seriesId: 10 }));
-      await StorageProvider.markEpisodeAsWatched(makeEpisode({ episodeId: 2, seriesId: 20 }));
+    it('deletes one log without touching the other logs of that episode', async () => {
+      await StorageProvider.saveEpisodeLog(makeEpisode({ logId: 'a' }));
+      await StorageProvider.saveEpisodeLog(makeEpisode({ logId: 'b', rewatch: true }));
+      await StorageProvider.deleteEpisodeLog('b');
 
-      const all = await StorageProvider.getAllWatchedEpisodes();
-      expect(all.length).toBeGreaterThanOrEqual(2);
+      const logs = await StorageProvider.getEpisodeLogs(1001);
+      expect(logs.map(l => l.logId)).toEqual(['a']);
+    });
+
+    it('isShowFullyWatched counts distinct episodes, not rewatch logs', async () => {
+      await StorageProvider.saveEpisodeLog(makeEpisode({ logId: 'a', episodeId: 1 }));
+      await StorageProvider.saveEpisodeLog(makeEpisode({ logId: 'b', episodeId: 1, rewatch: true }));
+      expect(await StorageProvider.isShowFullyWatched(42, { 1: 2 })).toBe(false);
+
+      await StorageProvider.saveEpisodeLog(makeEpisode({ logId: 'c', episodeId: 2 }));
+      expect(await StorageProvider.isShowFullyWatched(42, { 1: 2 })).toBe(true);
+    });
+
+    it('persists to AsyncStorage keyed by logId', async () => {
+      await StorageProvider.saveEpisodeLog(makeEpisode({ logId: 'xyz' }));
+      const raw = JSON.parse(store.get(STORAGE_KEYS.WATCHED)!);
+      expect(Object.keys(raw)).toEqual(['xyz']);
     });
   });
 
   // --- Movies ---
   describe('Movies', () => {
-    it('adds and retrieves a watched movie', async () => {
-      const movie = makeMovie();
-      await StorageProvider.addToWatchedMovies(movie);
+    it('saves and retrieves a movie log', async () => {
+      await StorageProvider.saveMovieLog(makeMovie());
 
       const all = await StorageProvider.getWatchedMovies();
       expect(all).toHaveLength(1);
       expect(all[0].title).toBe('Test Movie');
     });
 
-    it('removes a watched movie', async () => {
-      const movie = makeMovie();
-      await StorageProvider.addToWatchedMovies(movie);
-      await StorageProvider.removeFromWatchedMovies(500, movie.watchedDate);
+    it('deletes a movie log by logId', async () => {
+      await StorageProvider.saveMovieLog(makeMovie());
+      await StorageProvider.deleteMovieLog('movie-log-1');
 
-      const all = await StorageProvider.getWatchedMovies();
-      expect(all).toHaveLength(0);
+      expect(await StorageProvider.getWatchedMovies()).toHaveLength(0);
     });
 
-    it('updates a watched movie with new date', async () => {
+    it('updates a log (including its date) without duplicating it', async () => {
       const movie = makeMovie();
-      await StorageProvider.addToWatchedMovies(movie);
-
-      const updated = { ...movie, rating: 5, watchedDate: '2025-03-01T12:00:00.000Z' };
-      await StorageProvider.updateWatchedMovie(updated, movie.watchedDate);
+      await StorageProvider.saveMovieLog(movie);
+      await StorageProvider.saveMovieLog({ ...movie, rating: 5, watchedDate: '2025-03-01T12:00:00.000Z' });
 
       const all = await StorageProvider.getWatchedMovies();
       expect(all).toHaveLength(1);
@@ -127,30 +139,96 @@ describe('StorageProvider', () => {
       expect(all[0].watchedDate).toBe('2025-03-01T12:00:00.000Z');
     });
 
-    it('isMovieWatched returns the movie or null', async () => {
-      expect(await StorageProvider.isMovieWatched(500)).toBeNull();
-
-      await StorageProvider.addToWatchedMovies(makeMovie());
-      const result = await StorageProvider.isMovieWatched(500);
-      expect(result?.movieId).toBe(500);
-    });
-
     it('normalizes legacy 1-10 ratings to 0-5 when reading', async () => {
-      const movie = makeMovie({ rating: 8 }); // legacy 1-10 scale
-      await StorageProvider.addToWatchedMovies(movie);
-
+      store.set(STORAGE_KEYS.WATCHED_MOVIES, JSON.stringify({ x: makeMovie({ rating: 8 }) }));
       const all = await StorageProvider.getWatchedMovies();
-      expect(all[0].rating).toBe(4); // 8 / 2
+      expect(all[0].rating).toBe(4);
     });
 
-    it('updateWatchedMovieRating changes rating in-place', async () => {
-      const movie = makeMovie({ rating: 3 });
-      await StorageProvider.addToWatchedMovies(movie);
-
-      await StorageProvider.updateWatchedMovieRating(500, 4.5, movie.watchedDate);
-
+    it('drops malformed rows instead of crashing', async () => {
+      store.set(STORAGE_KEYS.WATCHED_MOVIES, JSON.stringify({ ok: makeMovie(), bad: { title: 'no id' }, worse: null }));
       const all = await StorageProvider.getWatchedMovies();
-      expect(all[0].rating).toBe(4.5);
+      expect(all).toHaveLength(1);
+    });
+  });
+
+  // --- Migration ---
+  describe('Migration v1 -> v2', () => {
+    it('re-keys legacy episodes (by episodeId) and movies (by id_date) to logIds', async () => {
+      const { logId: _e, ...legacyEp } = makeEpisode();
+      const { logId: _m, ...legacyMovie } = makeMovie();
+      store.set(STORAGE_KEYS.WATCHED, JSON.stringify({ 1001: legacyEp }));
+      store.set(STORAGE_KEYS.WATCHED_MOVIES, JSON.stringify({ [`500_${legacyMovie.watchedDate}`]: legacyMovie }));
+
+      await StorageProvider.migrate();
+
+      expect(store.get(STORAGE_KEYS.SCHEMA_VERSION)).toBe(String(SCHEMA_VERSION));
+      const eps = JSON.parse(store.get(STORAGE_KEYS.WATCHED)!);
+      const movies = JSON.parse(store.get(STORAGE_KEYS.WATCHED_MOVIES)!);
+      const epLog = Object.values(eps)[0] as WatchedEpisode;
+      const movieLog = Object.values(movies)[0] as WatchedMovie;
+      expect(Object.keys(eps)).toEqual([epLog.logId]);
+      expect(Object.keys(movies)).toEqual([movieLog.logId]);
+      expect(epLog.rewatch).toBe(false);
+    });
+
+    it('is idempotent (running twice yields identical data)', async () => {
+      const { logId: _e, ...legacyEp } = makeEpisode();
+      store.set(STORAGE_KEYS.WATCHED, JSON.stringify({ 1001: legacyEp }));
+      await StorageProvider.migrate();
+      const first = store.get(STORAGE_KEYS.WATCHED);
+
+      store.set(STORAGE_KEYS.SCHEMA_VERSION, '1');
+      StorageProvider.__resetMemoryCache();
+      await StorageProvider.migrate();
+      expect(store.get(STORAGE_KEYS.WATCHED)).toBe(first);
+    });
+  });
+
+  // --- Resilience ---
+  describe('Resilience', () => {
+    it('quarantines corrupt JSON instead of overwriting it', async () => {
+      store.set(STORAGE_KEYS.WATCHED_MOVIES, '{not json');
+      expect(await StorageProvider.getWatchedMovies()).toEqual([]);
+
+      const quarantined = [...store.keys()].find(k => k.startsWith(`${STORAGE_KEYS.WATCHED_MOVIES}__corrupt_`));
+      expect(quarantined).toBeDefined();
+      expect(store.get(quarantined!)).toBe('{not json');
+    });
+
+    it('propagates write failures and keeps the previous value', async () => {
+      await StorageProvider.saveMovieLog(makeMovie({ logId: 'a' }));
+      (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+
+      await expect(StorageProvider.saveMovieLog(makeMovie({ logId: 'b' }))).rejects.toThrow('disk full');
+      expect((await StorageProvider.getWatchedMovies()).map(m => m.logId)).toEqual(['a']);
+    });
+
+    it('serializes concurrent writes so none are lost', async () => {
+      await Promise.all(
+        Array.from({ length: 20 }, (_, i) => StorageProvider.saveMovieLog(makeMovie({ logId: `l${i}` }))),
+      );
+      StorageProvider.__resetMemoryCache();
+      expect(await StorageProvider.getWatchedMovies()).toHaveLength(20);
+    });
+  });
+
+  // --- Backup ---
+  describe('Export / replace', () => {
+    it('round-trips user data through exportUserData and replaceUserData', async () => {
+      await StorageProvider.saveMovieLog(makeMovie());
+      await StorageProvider.saveEpisodeLog(makeEpisode());
+      await StorageProvider.addToWatchlist(makeQueuedItem());
+      const backup = await StorageProvider.exportUserData();
+
+      store.clear();
+      StorageProvider.__resetMemoryCache();
+      await StorageProvider.replaceUserData(backup.data);
+      StorageProvider.__resetMemoryCache();
+
+      expect(await StorageProvider.getWatchedMovies()).toHaveLength(1);
+      expect(await StorageProvider.getAllWatchedEpisodes()).toHaveLength(1);
+      expect(await StorageProvider.getWatchlist()).toHaveLength(1);
     });
   });
 

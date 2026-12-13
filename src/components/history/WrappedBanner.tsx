@@ -13,12 +13,14 @@ export const WrappedBanner: React.FC<{ onPress: () => void }> = React.memo(({ on
   const shimmer = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.loop(
+    const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(shimmer, { toValue: 1, duration: 2000, useNativeDriver: true }),
         Animated.timing(shimmer, { toValue: 0, duration: 2000, useNativeDriver: true }),
       ])
-    ).start();
+    );
+    loop.start();
+    return () => loop.stop(); // was never stopped → ran forever after unmount
   }, [shimmer]);
 
   const shimmerOpacity = shimmer.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] });

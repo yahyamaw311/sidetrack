@@ -11,17 +11,18 @@ jest.mock('../../services/StorageProvider', () => ({
     hasGivenConsent: jest.fn().mockResolvedValue(true),
     getTmdbApiKey: jest.fn().mockResolvedValue(null),
     setTmdbApiKey: jest.fn().mockResolvedValue(undefined),
-    addToWatchedMovies: jest.fn().mockResolvedValue(undefined),
-    updateWatchedMovie: jest.fn().mockResolvedValue(undefined),
-    removeFromWatchedMovies: jest.fn().mockResolvedValue(undefined),
-    markEpisodeAsWatched: jest.fn().mockResolvedValue(undefined),
-    removeWatchedEpisode: jest.fn().mockResolvedValue(undefined),
+    saveMovieLog: jest.fn().mockResolvedValue(undefined),
+    deleteMovieLog: jest.fn().mockResolvedValue(undefined),
+    saveEpisodeLog: jest.fn().mockResolvedValue(undefined),
+    deleteEpisodeLog: jest.fn().mockResolvedValue(undefined),
     toggleFavoriteMovie: jest.fn().mockResolvedValue(undefined),
     toggleFavoriteEpisode: jest.fn().mockResolvedValue(undefined),
     addToWatchlist: jest.fn().mockResolvedValue(undefined),
     removeFromWatchlist: jest.fn().mockResolvedValue(undefined),
     addToCurrentlyWatching: jest.fn().mockResolvedValue(undefined),
     removeFromCurrentlyWatching: jest.fn().mockResolvedValue(undefined),
+    exportUserData: jest.fn(),
+    replaceUserData: jest.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -49,7 +50,8 @@ const resetStore = () => {
   jest.clearAllMocks();
 };
 
-const makeMovie = (id: number, date = '2026-01-01T00:00:00.000Z') => ({
+const makeMovie = (id: number, date = '2026-01-01T00:00:00.000Z', logId = `m${id}-${date}`) => ({
+  logId,
   movieId: id,
   title: `Movie ${id}`,
   posterPath: null,
@@ -65,7 +67,8 @@ const makeMovie = (id: number, date = '2026-01-01T00:00:00.000Z') => ({
   noSpoilers: false,
 });
 
-const makeEpisode = (epId: number, seriesId: number, date = '2026-01-01T00:00:00.000Z') => ({
+const makeEpisode = (epId: number, seriesId: number, date = '2026-01-01T00:00:00.000Z', logId = `e${epId}-${date}`) => ({
+  logId,
   episodeId: epId,
   seriesId,
   seriesName: `Show ${seriesId}`,
@@ -107,69 +110,137 @@ describe('appStore', () => {
     });
   });
 
-  describe('addWatchedMovie', () => {
-    it('optimistically adds movie to store and persists', async () => {
-      const movie = makeMovie(42);
-      await useAppStore.getState().addWatchedMovie(movie as any);
+  describe('logMovie (rewatch rule)', () => {
+    it('adds the first log of a movie and assigns a logId', async () => {
+      const { logId: _l, ...movie } = makeMovie(42);
+      const outcome = await useAppStore.getState().logMovie(movie as any);
 
+      expect(outcome?.kind).toBe('added');
+      expect(outcome?.entry.logId).toBeTruthy();
       expect(useAppStore.getState().watchedMovies).toHaveLength(1);
-      expect(useAppStore.getState().watchedMovies[0].movieId).toBe(42);
-      expect(mocked.addToWatchedMovies).toHaveBeenCalledWith(movie);
+      expect(mocked.saveMovieLog).toHaveBeenCalledWith(outcome!.entry);
     });
 
-    it('rolls back on persist failure', async () => {
-      mocked.addToWatchedMovies.mockRejectedValueOnce(new Error('disk full'));
+    it('does NOT duplicate an already-logged movie unless it is flagged as a rewatch', async () => {
+      const first = makeMovie(42, '2026-01-01T00:00:00.000Z', 'first');
+      useAppStore.setState({ watchedMovies: [first] as any });
+
+      const { logId: _l, ...again } = makeMovie(42, '2026-02-01T00:00:00.000Z');
+      const outcome = await useAppStore.getState().logMovie({ ...again, rating: 1 } as any);
+
+      expect(outcome?.kind).toBe('updated');
+      expect(outcome?.entry.logId).toBe('first');
+      expect(useAppStore.getState().watchedMovies).toHaveLength(1);
+      expect(useAppStore.getState().watchedMovies[0].rating).toBe(1);
+    });
+
+    it('adds a second log when the user explicitly marks it as a rewatch', async () => {
+      const first = makeMovie(42, '2026-01-01T00:00:00.000Z', 'first');
+      useAppStore.setState({ watchedMovies: [first] as any });
+
+      const { logId: _l, ...again } = makeMovie(42, '2026-02-01T00:00:00.000Z');
+      const outcome = await useAppStore.getState().logMovie({ ...again, rewatch: true } as any);
+
+      expect(outcome?.kind).toBe('rewatch');
+      expect(outcome?.entry.logId).not.toBe('first');
+      const logs = useAppStore.getState().watchedMovies;
+      expect(logs).toHaveLength(2);
+      expect(logs[0].rewatch).toBe(true); // newest first
+    });
+
+    it('re-syncs from storage and returns null when persisting fails', async () => {
+      mocked.saveMovieLog.mockRejectedValueOnce(new Error('disk full'));
       mocked.getWatchedMovies.mockResolvedValueOnce([]);
 
-      await useAppStore.getState().addWatchedMovie(makeMovie(99) as any);
+      const { logId: _l, ...movie } = makeMovie(99);
+      const outcome = await useAppStore.getState().logMovie(movie as any);
 
+      expect(outcome).toBeNull();
       expect(useAppStore.getState().watchedMovies).toEqual([]);
     });
   });
 
-  describe('removeWatchedMovie', () => {
-    it('removes movie from store and persists', async () => {
-      const movie = makeMovie(1);
-      useAppStore.setState({ watchedMovies: [movie] as any });
+  describe('updateMovieLog', () => {
+    it('keeps a later watch flagged as a rewatch even if the edit tries to clear it', async () => {
+      const first = makeMovie(1, '2026-01-01T00:00:00.000Z', 'first');
+      const second = { ...makeMovie(1, '2026-02-01T00:00:00.000Z', 'second'), rewatch: true };
+      useAppStore.setState({ watchedMovies: [second, first] as any });
 
-      await useAppStore.getState().removeWatchedMovie(1, movie.watchedDate);
+      await useAppStore.getState().updateMovieLog({ ...second, rewatch: false, rating: 2 } as any);
 
-      expect(useAppStore.getState().watchedMovies).toHaveLength(0);
-      expect(mocked.removeFromWatchedMovies).toHaveBeenCalledWith(1, movie.watchedDate);
+      const saved = useAppStore.getState().watchedMovies.find(m => m.logId === 'second')!;
+      expect(saved.rewatch).toBe(true);
+      expect(saved.rating).toBe(2);
+    });
+
+    it('lets the first log toggle its "seen it before" rewatch flag', async () => {
+      const first = { ...makeMovie(1, '2026-01-01T00:00:00.000Z', 'first'), rewatch: true };
+      useAppStore.setState({ watchedMovies: [first] as any });
+
+      await useAppStore.getState().updateMovieLog({ ...first, rewatch: false } as any);
+      expect(useAppStore.getState().watchedMovies[0].rewatch).toBe(false);
     });
   });
 
-  describe('markEpisodeWatched', () => {
-    it('adds new episode to store', async () => {
-      const ep = makeEpisode(201, 10);
-      await useAppStore.getState().markEpisodeWatched(ep as any);
+  describe('removeMovieLog / restoreMovieLog', () => {
+    it('removes exactly one log and can restore it (undo)', async () => {
+      const a = makeMovie(1, '2026-01-01T00:00:00.000Z', 'a');
+      const b = { ...makeMovie(1, '2026-02-01T00:00:00.000Z', 'b'), rewatch: true };
+      useAppStore.setState({ watchedMovies: [b, a] as any });
 
+      const removed = await useAppStore.getState().removeMovieLog('b');
+      expect(removed?.logId).toBe('b');
+      expect(useAppStore.getState().watchedMovies.map(m => m.logId)).toEqual(['a']);
+      expect(mocked.deleteMovieLog).toHaveBeenCalledWith('b');
+
+      await useAppStore.getState().restoreMovieLog(removed!);
+      expect(useAppStore.getState().watchedMovies.map(m => m.logId)).toEqual(['b', 'a']);
+    });
+  });
+
+  describe('logEpisode (rewatch rule)', () => {
+    it('adds a new episode log', async () => {
+      const { logId: _l, ...ep } = makeEpisode(201, 10);
+      const outcome = await useAppStore.getState().logEpisode(ep as any);
+
+      expect(outcome?.kind).toBe('added');
       expect(useAppStore.getState().watchedEpisodes).toHaveLength(1);
-      expect(useAppStore.getState().watchedEpisodes[0].episodeId).toBe(201);
-      expect(mocked.markEpisodeAsWatched).toHaveBeenCalledWith(ep);
+      expect(mocked.saveEpisodeLog).toHaveBeenCalled();
     });
 
-    it('updates existing episode in-place', async () => {
-      const ep = makeEpisode(201, 10);
+    it('updates the existing log in place when not a rewatch', async () => {
+      const ep = makeEpisode(201, 10, '2026-01-01T00:00:00.000Z', 'x');
       useAppStore.setState({ watchedEpisodes: [ep] as any });
 
-      const updated = { ...ep, rating: 5 };
-      await useAppStore.getState().markEpisodeWatched(updated as any);
+      const { logId: _l, ...again } = { ...ep, rating: 5 };
+      const outcome = await useAppStore.getState().logEpisode(again as any);
 
+      expect(outcome?.kind).toBe('updated');
       expect(useAppStore.getState().watchedEpisodes).toHaveLength(1);
       expect(useAppStore.getState().watchedEpisodes[0].rating).toBe(5);
     });
-  });
 
-  describe('removeEpisode', () => {
-    it('removes episode by id', async () => {
-      const ep = makeEpisode(301, 20);
+    it('counts an explicit rewatch as a second log', async () => {
+      const ep = makeEpisode(201, 10, '2026-01-01T00:00:00.000Z', 'x');
       useAppStore.setState({ watchedEpisodes: [ep] as any });
 
-      await useAppStore.getState().removeEpisode(20, 301);
+      const { logId: _l, ...again } = { ...ep, rewatch: true, watchedDate: '2026-03-01T00:00:00.000Z' };
+      const outcome = await useAppStore.getState().logEpisode(again as any);
+
+      expect(outcome?.kind).toBe('rewatch');
+      expect(useAppStore.getState().watchedEpisodes).toHaveLength(2);
+    });
+  });
+
+  describe('removeEpisodeLog', () => {
+    it('removes one episode log by logId', async () => {
+      const ep = makeEpisode(301, 20, '2026-01-01T00:00:00.000Z', 'only');
+      useAppStore.setState({ watchedEpisodes: [ep] as any });
+
+      await useAppStore.getState().removeEpisodeLog('only');
 
       expect(useAppStore.getState().watchedEpisodes).toHaveLength(0);
-      expect(mocked.removeWatchedEpisode).toHaveBeenCalledWith(20, 301);
+      expect(mocked.deleteEpisodeLog).toHaveBeenCalledWith('only');
     });
   });
 
@@ -238,6 +309,29 @@ describe('appStore', () => {
       await useAppStore.getState().removeFromCurrentlyWatching(5);
 
       expect(useAppStore.getState().currentlyWatching).toHaveLength(0);
+    });
+  });
+
+  describe('importBackup', () => {
+    const empty = { watchedMovies: [], watchedEpisodes: [], watchlist: [], favoriteMovies: [], favoriteEpisodeIds: [], currentlyWatching: [] };
+
+    it('merge keeps current logs and adds new ones without duplicating', async () => {
+      const mine = makeMovie(1, '2026-01-01T00:00:00.000Z', 'mine');
+      const theirs = { ...makeMovie(1, '2026-02-01T00:00:00.000Z', 'theirs'), rewatch: true };
+      mocked.exportUserData.mockResolvedValueOnce({ app: 'sidetrack', schemaVersion: 2, exportedAt: '', data: { ...empty, watchedMovies: [mine] } } as any);
+
+      const ok = await useAppStore.getState().importBackup({ ...empty, watchedMovies: [mine, theirs] } as any, 'merge');
+
+      expect(ok).toBe(true);
+      const written = mocked.replaceUserData.mock.calls[0][0];
+      expect(written.watchedMovies.map((m: any) => m.logId)).toEqual(['theirs', 'mine']);
+    });
+
+    it('replace writes the backup as-is', async () => {
+      const incoming = { ...empty, watchedMovies: [makeMovie(5)] };
+      await useAppStore.getState().importBackup(incoming as any, 'replace');
+      expect(mocked.replaceUserData).toHaveBeenCalledWith(incoming);
+      expect(mocked.exportUserData).not.toHaveBeenCalled();
     });
   });
 });

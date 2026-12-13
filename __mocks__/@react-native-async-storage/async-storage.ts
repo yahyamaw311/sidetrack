@@ -31,6 +31,10 @@ const AsyncStorage = {
     }
   }),
 
+  multiRemove: jest.fn(async (keys: string[]): Promise<void> => {
+    for (const k of keys) store.delete(k);
+  }),
+
   clear: jest.fn(async (): Promise<void> => {
     store.clear();
   }),

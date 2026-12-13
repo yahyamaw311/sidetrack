@@ -5,7 +5,8 @@ import { tmdbService } from '../services/tmdbService';
 import { StorageProvider } from '../services/StorageProvider';
 import { DetailCache } from '../services/DetailCache';
 import { useAppStore } from '../store/appStore';
-import { Episode, WatchedEpisode } from '../types';
+import { applyForm, countBy } from '../services/logEntries';
+import { Episode, WatchedEpisode, LogFormData, LogSheetMode } from '../types';
 import { SnackbarConfig } from '../components/Snackbar';
 
 export const useEpisodeDetail = (tvId: number, initialSeason?: number, initialEpisode?: number) => {
@@ -22,19 +23,18 @@ export const useEpisodeDetail = (tvId: number, initialSeason?: number, initialEp
   
   const [refreshing, setRefreshing] = useState(false);
   
-  const [watchedModalVisible, setWatchedModalVisible] = useState(false);
-  const [watchedEpisode, setWatchedEpisode] = useState<Episode | null>(null);
-  const [editInitialData, setEditInitialData] = useState<{
-    rating?: number | null; liked?: boolean; review?: string; tags?: string;
-    rewatch?: boolean; noSpoilers?: boolean; watchedDate?: Date;
-  } | null>(null);
+  /** Log sheet state: closed (null), or open for an episode in a given mode. */
+  const [sheet, setSheet] = useState<{ mode: LogSheetMode; episode: Episode; entry: WatchedEpisode | null } | null>(null);
   const [snackbar, setSnackbar] = useState<SnackbarConfig | null>(null);
 
   // ── Store selectors ──
   const watchlist = useAppStore(s => s.watchlist);
   const favoriteEpisodeIds = useAppStore(s => s.favoriteEpisodeIds);
   const storeEpisodes = useAppStore(s => s.watchedEpisodes);
-  const storeMarkEpisodeWatched = useAppStore(s => s.markEpisodeWatched);
+  const storeLogEpisode = useAppStore(s => s.logEpisode);
+  const storeUpdateEpisodeLog = useAppStore(s => s.updateEpisodeLog);
+  const storeRemoveEpisodeLog = useAppStore(s => s.removeEpisodeLog);
+  const storeRestoreEpisodeLog = useAppStore(s => s.restoreEpisodeLog);
   const storeToggleFavoriteEpisode = useAppStore(s => s.toggleFavoriteEpisode);
   const storeAddToWatchlist = useAppStore(s => s.addToWatchlist);
   const storeRemoveFromWatchlist = useAppStore(s => s.removeFromWatchlist);
@@ -132,125 +132,112 @@ export const useEpisodeDetail = (tvId: number, initialSeason?: number, initialEp
     [favoriteEpisodeIds, episode]
   );
 
-  const watchedEpisodeIds = useMemo(() => {
-    const ids = new Set<number>();
-    for (const e of storeEpisodes) {
-      if (e.seriesId === tvId) ids.add(e.episodeId);
-    }
-    return ids;
-  }, [storeEpisodes, tvId]);
+  /** Every log of this show, newest first. */
+  const showLogs = useMemo(() => storeEpisodes.filter(e => e.seriesId === tvId), [storeEpisodes, tvId]);
+  const watchedEpisodeIds = useMemo(() => new Set(showLogs.map(e => e.episodeId)), [showLogs]);
+  /** episodeId -> number of times watched (1 + explicit rewatches). */
+  const episodeWatchCounts = useMemo(() => countBy(showLogs, e => e.episodeId), [showLogs]);
+  const logsForEpisode = useCallback(
+    (episodeId: number) => showLogs.filter(e => e.episodeId === episodeId),
+    [showLogs],
+  );
 
   const loadData = useCallback(async () => {
     await queryClient.refetchQueries({ queryKey: ['tv', tvId] });
   }, [queryClient, tvId]);
 
-  const openWatchedModal = useCallback((ep: Episode) => {
+  /**
+   * Open the log sheet for an episode. With no mode it picks the natural one:
+   * a first log, or editing the latest entry. Rewatches only happen when the
+   * caller explicitly asks for mode 'rewatch'.
+   */
+  const openLogSheet = useCallback((ep: Episode, mode?: LogSheetMode, entry?: WatchedEpisode) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setEditInitialData(null);
-    setWatchedEpisode(ep);
-    setWatchedModalVisible(true);
-  }, []);
+    const latest = logsForEpisode(ep.id)[0] ?? null;
+    const resolved: LogSheetMode = mode ?? (latest ? 'edit' : 'new');
+    setSheet({ mode: resolved, episode: ep, entry: resolved === 'edit' ? (entry ?? latest) : null });
+  }, [logsForEpisode]);
 
-  const openEditWatchedModal = useCallback(async (ep: Episode) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const existing = await StorageProvider.getWatchedEpisode(ep.id);
-    if (existing) {
-      setEditInitialData({
-        rating: existing.rating,
-        liked: existing.liked,
-        review: existing.review ?? '',
-        tags: existing.tags?.join(', ') ?? '',
-        rewatch: existing.rewatch,
-        noSpoilers: existing.noSpoilers,
-        watchedDate: new Date(existing.watchedDate),
-      });
-    } else {
-      setEditInitialData(null);
-    }
-    setWatchedEpisode(ep);
-    setWatchedModalVisible(true);
-  }, []);
+  const closeLogSheet = useCallback(() => setSheet(null), []);
 
-  const handleConfirmWatched = async (data: {
-    rating: number | null; liked: boolean; review: string; tags: string;
-    rewatch: boolean; noSpoilers: boolean; watchedDate: Date;
-  }) => {
-    if (!watchedEpisode || !show || isSubmitting.current) return;
+  const handleSubmitLog = async (form: LogFormData): Promise<boolean> => {
+    if (!sheet || !show || isSubmitting.current) return false;
     isSubmitting.current = true;
-
+    const ep = sheet.episode;
+    const label = `S${ep.season_number}E${ep.episode_number}`;
     try {
-      const parsedTags = data.tags.trim()
-        ? Array.from(new Set(data.tags.split(',').map(t => t.trim().toLowerCase()).filter(Boolean)))
-        : undefined;
+      let message: string;
+      if (sheet.mode === 'edit' && sheet.entry) {
+        const ok = await storeUpdateEpisodeLog(applyForm(sheet.entry, form));
+        if (!ok) return false;
+        message = `Updated ${label}`;
+      } else {
+        const draft = applyForm({
+          logId: '',
+          episodeId: ep.id,
+          seriesId: tvId,
+          seriesName: show.name,
+          episodeName: ep.name,
+          stillPath: ep.still_path,
+          seasonNumber: ep.season_number,
+          episodeNumber: ep.episode_number,
+          runtime: ep.runtime,
+          genres: show.genres?.map(g => g.name),
+        } as WatchedEpisode, {
+          ...form,
+          rewatch: sheet.mode === 'rewatch' ? true : form.rewatch,
+        });
+        const outcome = await storeLogEpisode(draft);
+        if (!outcome) return false;
+        const times = (episodeWatchCounts.get(ep.id) ?? 0) + 1;
+        message = outcome.kind === 'rewatch'
+          ? `Logged rewatch of ${label} · ${times}× watched`
+          : outcome.kind === 'updated' ? `Updated ${label}` : `Logged ${label}`;
 
-      const entry: WatchedEpisode = {
-        episodeId: watchedEpisode.id,
-        seriesId: tvId,
-        seriesName: show.name,
-        episodeName: watchedEpisode.name,
-        stillPath: watchedEpisode.still_path,
-        seasonNumber: watchedEpisode.season_number,
-        episodeNumber: watchedEpisode.episode_number,
-        rating: data.rating,
-        watchedDate: data.watchedDate.toISOString(),
-        liked: data.liked,
-        review: data.review.trim() || undefined,
-        tags: parsedTags,
-        rewatch: data.rewatch,
-        noSpoilers: data.noSpoilers,
-        runtime: watchedEpisode.runtime,
-        genres: show.genres?.map((g: any) => g.name),
-      };
+        // Keep "Currently Watching" fresh
+        await storeAddToCurrentlyWatching({
+          seriesId: tvId,
+          name: show.name || '',
+          posterPath: show.poster_path || null,
+          lastUpdated: new Date().toISOString(),
+        });
 
-      await storeMarkEpisodeWatched(entry);
-      if (!isMounted.current) return;
-
-      // Auto-add to Currently Watching
-      await storeAddToCurrentlyWatching({
-        seriesId: tvId,
-        name: show?.name || '',
-        posterPath: show?.poster_path || null,
-        lastUpdated: new Date().toISOString(),
-      });
-      if (!isMounted.current) return;
-
-      // Check if this was the last episode of the last season → auto-remove if fully watched
-      const realSeasons = show.seasons.filter((s: any) => s.season_number > 0);
-      const lastSeason = realSeasons[realSeasons.length - 1];
-      if (
-        lastSeason &&
-        watchedEpisode.season_number === lastSeason.season_number &&
-        watchedEpisode.episode_number === lastSeason.episode_count
-      ) {
-        const seasonMap: Record<number, number> = {};
-        for (const s of realSeasons) {
-          seasonMap[s.season_number] = s.episode_count;
-        }
-        const fullyWatched = await StorageProvider.isShowFullyWatched(tvId, seasonMap);
-        if (!isMounted.current) return;
-        if (fullyWatched) {
-          await storeRemoveFromCurrentlyWatching(tvId);
-          // Auto-remove from watchlist if present
-          if (isInWatchlist) {
-            await storeRemoveFromWatchlist(tvId, 'tv');
+        // Finale of the last season → drop from Currently Watching / Watchlist when complete
+        const realSeasons = show.seasons.filter(s => s.season_number > 0);
+        const lastSeason = realSeasons[realSeasons.length - 1];
+        if (lastSeason && ep.season_number === lastSeason.season_number && ep.episode_number === lastSeason.episode_count) {
+          const seasonMap: Record<number, number> = {};
+          for (const s of realSeasons) seasonMap[s.season_number] = s.episode_count;
+          if (await StorageProvider.isShowFullyWatched(tvId, seasonMap)) {
+            await storeRemoveFromCurrentlyWatching(tvId);
+            if (isInWatchlist) await storeRemoveFromWatchlist(tvId, 'tv');
           }
         }
       }
-
-      if (!isMounted.current) return;
-      const isEdit = !!editInitialData;
-      setWatchedModalVisible(false);
-      setWatchedEpisode(null);
-      setEditInitialData(null);
-      setSnackbar({
-        message: isEdit
-          ? `Updated S${entry.seasonNumber}E${entry.episodeNumber}`
-          : `Logged S${entry.seasonNumber}E${entry.episodeNumber}`,
-      });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (isMounted.current) {
+        setSheet(null);
+        setSnackbar({ message });
+      }
+      return true;
     } finally {
       isSubmitting.current = false;
     }
   };
+
+  /** Delete one diary entry for an episode, with Undo. */
+  const removeLog = useCallback(async (logId: string) => {
+    const removed = await storeRemoveEpisodeLog(logId);
+    if (!removed || !isMounted.current) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    setSheet(null);
+    setSnackbar({
+      message: `${removed.rewatch ? 'Rewatch' : 'Log'} of S${removed.seasonNumber}E${removed.episodeNumber} removed`,
+      type: 'info',
+      duration: 5000,
+      action: { label: 'Undo', onPress: () => { storeRestoreEpisodeLog(removed); } },
+    });
+  }, [storeRemoveEpisodeLog, storeRestoreEpisodeLog]);
 
   const selectEpisode = async (ep: Episode) => {
     setSelectedSeason(ep.season_number);
@@ -311,20 +298,18 @@ export const useEpisodeDetail = (tvId: number, initialSeason?: number, initialEp
     imdbVotes,
     showImdbRating,
     showImdbVotes,
-    watchedModalVisible,
-    setWatchedModalVisible,
-    watchedEpisode,
-    setWatchedEpisode,
     watchedEpisodeIds,
-    editInitialData,
-    setEditInitialData,
+    episodeWatchCounts,
+    logsForEpisode,
+    sheet,
+    openLogSheet,
+    closeLogSheet,
+    handleSubmitLog,
+    removeLog,
     snackbar,
     setSnackbar,
     trailerKey,
     loadData,
-    openWatchedModal,
-    openEditWatchedModal,
-    handleConfirmWatched,
     selectEpisode,
     toggleWatchlist,
     toggleFavorite,

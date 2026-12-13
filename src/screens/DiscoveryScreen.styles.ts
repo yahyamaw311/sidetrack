@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native';
-import { COLORS, FONTS, SPACING, BORDER_RADIUS, LETTER_SPACING } from '../constants/theme';
+import { COLORS, FONTS, SPACING, BORDER_RADIUS, LETTER_SPACING, TYPE } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 // Bottom padding for lists is centralized via CONFIG.LAYOUT.TAB_BAR_FULL_HEIGHT
 
@@ -26,10 +26,8 @@ export const styles = StyleSheet.create({
     paddingVertical: SPACING.s,
   },
   headerTitle: {
+    ...TYPE.display,
     color: COLORS.primary,
-    fontFamily: FONTS.display,
-    fontSize: 28,
-    letterSpacing: -0.5,
   },
   searchToggle: {
     width: 40,

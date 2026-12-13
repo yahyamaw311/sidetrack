@@ -8,7 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { COLORS, FONTS, SPACING, BORDER_RADIUS, LETTER_SPACING, getRatingColor } from '../constants/theme';
+import { COLORS, FONTS, SPACING, BORDER_RADIUS, LETTER_SPACING, getRatingColor, TYPE } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 import { tmdbService } from '../services/tmdbService';
 import { StorageProvider } from '../services/StorageProvider';
@@ -429,7 +429,7 @@ export const DiscoveryScreen: React.FC<DiscoveryScreenProps> = ({ onSelectShow, 
           </View>
         )}
 
-        {/* Recent Searches â€” shows/movies the user previously tapped */}
+        {/* Recent Searches — shows/movies the user previously tapped */}
         {searchActive && query.length <= 2 && searchHistory.length > 0 ? (
           <View style={styles.recentSearches}>
             <View style={styles.recentHeader}>
@@ -458,7 +458,7 @@ export const DiscoveryScreen: React.FC<DiscoveryScreenProps> = ({ onSelectShow, 
                 <View style={styles.recentInfo}>
                   <Text style={styles.recentItemTitle} numberOfLines={1}>{item.name || item.title}</Text>
                   <Text style={styles.recentItemMeta}>
-                    {(item.release_date || item.first_air_date)?.split('-')[0] || ''} Â· {item.media_type === 'movie' ? 'Movie' : 'Series'}
+                    {(item.release_date || item.first_air_date)?.split('-')[0] || ''} · {item.media_type === 'movie' ? 'Movie' : 'Series'}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -536,10 +536,8 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.s,
   },
   headerTitle: {
+    ...TYPE.display,
     color: COLORS.primary,
-    fontFamily: FONTS.display,
-    fontSize: 28,
-    letterSpacing: -0.5,
   },
   searchToggle: {
     width: 40,

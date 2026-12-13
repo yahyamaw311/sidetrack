@@ -14,7 +14,7 @@ import { TVShowDetail, MovieDetail, SeasonDetail, EpisodeDetailData } from '../t
  *  - `pruneStaleEntries()` removes entries older than MAX_AGE_MS.
  *  - If the total entry count exceeds MAX_ENTRIES the oldest entries
  *    are evicted first (LRU by write time).
- *  - Call `pruneStaleEntries()` once on app startup (after migration).
+ *  - `pruneStaleEntries()` runs once, deferred, after boot (see appStore.boot).
  */
 
 const KEY_PREFIX = '@sidetrack_detail_cache_';
@@ -94,7 +94,7 @@ export const DetailCache = {
 
   /**
    * Prune stale and excess entries from AsyncStorage.
-   * Call once on app startup (e.g. after StorageProvider.migrateToPartitionedStorage).
+   * Called once, a few seconds after boot, by appStore.boot().
    *
    * Strategy:
    *  1. Collect all detail-cache keys.

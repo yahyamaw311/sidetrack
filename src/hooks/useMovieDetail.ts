@@ -4,7 +4,8 @@ import * as Haptics from 'expo-haptics';
 import { tmdbService } from '../services/tmdbService';
 import { DetailCache } from '../services/DetailCache';
 import { useAppStore } from '../store/appStore';
-import { WatchedMovie } from '../types';
+import { WatchedMovie, LogFormData, LogSheetMode } from '../types';
+import { applyForm } from '../services/logEntries';
 import { SnackbarConfig } from '../components/Snackbar';
 
 export const useMovieDetail = (movieId: number) => {
@@ -19,15 +20,18 @@ export const useMovieDetail = (movieId: number) => {
 
   const [refreshing, setRefreshing] = useState(false);
   const [trailerPlaying, setTrailerPlaying] = useState(false);
-  const [ratingModalVisible, setRatingModalVisible] = useState(false);
+  /** Log sheet state: closed (null), or open in a mode (optionally on an entry). */
+  const [sheet, setSheet] = useState<{ mode: LogSheetMode; entry: WatchedMovie | null } | null>(null);
   const [snackbar, setSnackbar] = useState<SnackbarConfig | null>(null);
 
   // ── Store selectors ──
   const watchlist = useAppStore(s => s.watchlist);
   const favoriteMovieIds = useAppStore(s => s.favoriteMovieIds);
   const watchedMovies = useAppStore(s => s.watchedMovies);
-  const storeAddWatchedMovie = useAppStore(s => s.addWatchedMovie);
-  const storeUpdateWatchedMovie = useAppStore(s => s.updateWatchedMovie);
+  const storeLogMovie = useAppStore(s => s.logMovie);
+  const storeUpdateMovieLog = useAppStore(s => s.updateMovieLog);
+  const storeRemoveMovieLog = useAppStore(s => s.removeMovieLog);
+  const storeRestoreMovieLog = useAppStore(s => s.restoreMovieLog);
   const storeToggleFavorite = useAppStore(s => s.toggleFavoriteMovie);
   const storeAddToWatchlist = useAppStore(s => s.addToWatchlist);
   const storeRemoveFromWatchlist = useAppStore(s => s.removeFromWatchlist);
@@ -38,14 +42,12 @@ export const useMovieDetail = (movieId: number) => {
     () => watchlist.some(item => item.itemId === movieId && item.itemType === 'movie'),
     [watchlist, movieId]
   );
-  const existingEntry = useMemo(() => {
-    const entries = watchedMovies.filter(m => m.movieId === movieId);
-    if (entries.length === 0) return null;
-    return entries.reduce((latest, current) =>
-      new Date(current.watchedDate).getTime() > new Date(latest.watchedDate).getTime() ? current : latest
-    , entries[0]);
-  }, [watchedMovies, movieId]);
-  const isWatched = existingEntry !== null;
+  /** Every log of this movie, newest first (store order is already newest first). */
+  const movieLogs = useMemo(() => watchedMovies.filter(m => m.movieId === movieId), [watchedMovies, movieId]);
+  const latestEntry = movieLogs[0] ?? null;
+  const watchCount = movieLogs.length;
+  const rewatchCount = useMemo(() => movieLogs.filter(m => m.rewatch).length, [movieLogs]);
+  const isWatched = watchCount > 0;
 
   // React Query Fetching
   const { data: movie, isLoading: loading, error } = useQuery({
@@ -130,67 +132,78 @@ export const useMovieDetail = (movieId: number) => {
     } : undefined);
   };
 
-  const openLogModal = () => {
+  /**
+   * Open the log sheet. With no argument it picks the natural mode: a first
+   * log, or editing the latest entry. Rewatches are only ever logged when the
+   * caller explicitly asks for mode 'rewatch'.
+   */
+  const openLogSheet = useCallback((mode?: LogSheetMode, entry?: WatchedMovie) => {
     if (!movie) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setRatingModalVisible(true);
-  };
+    const resolved: LogSheetMode = mode ?? (latestEntry ? 'edit' : 'new');
+    setSheet({ mode: resolved, entry: resolved === 'edit' ? (entry ?? latestEntry) : null });
+  }, [movie, latestEntry]);
 
-  const handleConfirmLog = async (data: {
-    rating: number | null;
-    liked: boolean;
-    review: string;
-    tags: string;
-    rewatch: boolean;
-    noSpoilers: boolean;
-    watchedDate: Date;
-  }) => {
-    if (!movie || isSubmitting.current) return;
+  const closeLogSheet = useCallback(() => setSheet(null), []);
+
+  const handleSubmitLog = async (form: LogFormData): Promise<boolean> => {
+    if (!movie || !sheet || isSubmitting.current) return false;
     isSubmitting.current = true;
     try {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-      const parsedTags = data.tags.trim()
-        ? Array.from(new Set(data.tags.split(',').map(t => t.trim().toLowerCase()).filter(Boolean)))
-        : undefined;
-
-      const watchedMovie: WatchedMovie = {
-        movieId: movie.id,
-        title: movie.title,
-        posterPath: movie.poster_path,
-        backdropPath: movie.backdrop_path,
-        rating: data.rating,
-        watchedDate: data.watchedDate.toISOString(),
-        runtime: movie.runtime,
-        releaseDate: movie.release_date,
-        genres: movie.genres.map(g => g.name),
-        overview: movie.overview,
-        liked: data.liked,
-        review: data.review.trim() || undefined,
-        tags: parsedTags,
-        rewatch: data.rewatch,
-        noSpoilers: data.noSpoilers,
-      };
-
-      if (existingEntry) {
-        await storeUpdateWatchedMovie(watchedMovie, existingEntry.watchedDate);
+      let message: string;
+      if (sheet.mode === 'edit' && sheet.entry) {
+        const ok = await storeUpdateMovieLog(applyForm(sheet.entry, form));
+        if (!ok) return false;
+        message = `Updated ${movie.title}`;
       } else {
-        await storeAddWatchedMovie(watchedMovie);
+        const base = {
+          movieId: movie.id,
+          title: movie.title,
+          posterPath: movie.poster_path,
+          backdropPath: movie.backdrop_path,
+          runtime: movie.runtime,
+          releaseDate: movie.release_date,
+          genres: movie.genres.map(g => g.name),
+          overview: movie.overview,
+        };
+        const draft = applyForm({ ...base, logId: '' } as WatchedMovie, {
+          ...form,
+          // Rewatch mode is the explicit "count this again" action.
+          rewatch: sheet.mode === 'rewatch' ? true : form.rewatch,
+        });
+        // An empty logId tells the store to assign one (or reuse the latest on update).
+        const outcome = await storeLogMovie(draft);
+        if (!outcome) return false;
+        message = outcome.kind === 'rewatch'
+          ? `Logged rewatch of ${movie.title} · ${watchCount + 1}× watched`
+          : outcome.kind === 'updated' ? `Updated ${movie.title}` : `Logged ${movie.title}`;
+        // Auto-remove from watchlist once watched
+        if (isInWatchlist) await storeRemoveFromWatchlist(movieId, 'movie');
       }
-
-      // Auto-remove from watchlist if present
-      if (isInWatchlist) {
-        await storeRemoveFromWatchlist(movieId, 'movie');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (isMounted.current) {
+        setSheet(null);
+        setSnackbar({ message });
       }
-
-      setRatingModalVisible(false);
-      setSnackbar({
-        message: existingEntry ? `Updated ${movie.title}` : `Logged ${movie.title}`,
-      });
+      return true;
     } finally {
       isSubmitting.current = false;
     }
   };
+
+  /** Delete one diary entry, with an Undo action. */
+  const removeLog = useCallback(async (logId: string) => {
+    const removed = await storeRemoveMovieLog(logId);
+    if (!removed || !isMounted.current) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    setSheet(null);
+    setSnackbar({
+      message: removed.rewatch ? 'Rewatch removed' : 'Log removed',
+      type: 'info',
+      duration: 5000,
+      action: { label: 'Undo', onPress: () => { storeRestoreMovieLog(removed); } },
+    });
+  }, [storeRemoveMovieLog, storeRestoreMovieLog]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -213,16 +226,20 @@ export const useMovieDetail = (movieId: number) => {
     trailerPlaying,
     setTrailerPlaying,
     isWatched,
-    existingEntry,
-    ratingModalVisible,
-    setRatingModalVisible,
+    movieLogs,
+    latestEntry,
+    watchCount,
+    rewatchCount,
+    sheet,
+    openLogSheet,
+    closeLogSheet,
+    handleSubmitLog,
+    removeLog,
     snackbar,
     setSnackbar,
     loadData,
     handleRefresh,
     toggleWatchlist,
     toggleFavorite,
-    openLogModal,
-    handleConfirmLog,
   };
 };

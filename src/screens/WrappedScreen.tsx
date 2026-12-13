@@ -246,14 +246,14 @@ function buildCards(stats: WrappedStats, year: number, screenWidth: number): Car
                 <View>
                     <SectionTitle text="Your Top Movies" icon="trophy-outline" />
                     {stats.highestRatedMovies.map((m, i) => (
-                        <RankRow key={i} rank={i + 1} text={m.title} subtext={`${m.rating > 5 ? (m.rating / 2).toFixed(1) : m.rating}â˜…`} color={COLORS.primary} />
+                        <RankRow key={i} rank={i + 1} text={m.title} subtext={`${m.rating > 5 ? (m.rating / 2).toFixed(1) : m.rating}★`} color={COLORS.primary} />
                     ))}
                     {stats.lowestRatedMovies.length > 0 && (
                         <>
                             <View style={{ marginTop: SPACING.l }} />
                             <SectionTitle text="Lowest Rated" icon="thumbs-down-outline" />
                             {stats.lowestRatedMovies.slice(0, 3).map((m, i) => (
-                                <RankRow key={i} rank={i + 1} text={m.title} subtext={`${m.rating > 5 ? (m.rating / 2).toFixed(1) : m.rating}â˜…`} color={COLORS.coral} />
+                                <RankRow key={i} rank={i + 1} text={m.title} subtext={`${m.rating > 5 ? (m.rating / 2).toFixed(1) : m.rating}★`} color={COLORS.coral} />
                             ))}
                         </>
                     )}
@@ -269,7 +269,7 @@ function buildCards(stats: WrappedStats, year: number, screenWidth: number): Car
                 <View>
                     <SectionTitle text="Your Top Shows" icon="tv-outline" />
                     {stats.highestRatedShows.map((s, i) => (
-                        <RankRow key={i} rank={i + 1} text={s.name} subtext={`${s.avgRating}â˜… avg Â· ${s.episodeCount} eps rated`} color={COLORS.primary} />
+                        <RankRow key={i} rank={i + 1} text={s.name} subtext={`${s.avgRating}★ avg · ${s.episodeCount} eps rated`} color={COLORS.primary} />
                     ))}
                     <View style={cardStyles.statsGrid}>
                         <StatValue value={stats.uniqueShowsWatched} label="Shows Watched" icon="tv-outline" color={COLORS.teal} />
@@ -299,9 +299,9 @@ function buildCards(stats: WrappedStats, year: number, screenWidth: number): Car
                         <>
                             <View style={{ marginTop: SPACING.l }} />
                             <SectionTitle text="Genre You Rate Highest" icon="star-outline" />
-                            <RankRow rank={1} text={stats.genreByAvgRating[0].genre} subtext={`${stats.genreByAvgRating[0].avgRating}â˜… average`} color={COLORS.teal} />
+                            <RankRow rank={1} text={stats.genreByAvgRating[0].genre} subtext={`${stats.genreByAvgRating[0].avgRating}★ average`} color={COLORS.teal} />
                             {stats.genreByAvgRating.length > 1 && (
-                                <RankRow rank={2} text={stats.genreByAvgRating[1].genre} subtext={`${stats.genreByAvgRating[1].avgRating}â˜… average`} />
+                                <RankRow rank={2} text={stats.genreByAvgRating[1].genre} subtext={`${stats.genreByAvgRating[1].avgRating}★ average`} />
                             )}
                         </>
                     )}
@@ -321,14 +321,14 @@ function buildCards(stats: WrappedStats, year: number, screenWidth: number): Car
                     <BarChart
                         maxWidth={screenWidth - 120}
                         data={ratingEntries.map(([rating, count]) => ({
-                            label: `${rating}â˜…`,
+                            label: `${rating}★`,
                             value: count,
                             color: parseFloat(rating) >= 4 ? COLORS.teal : parseFloat(rating) >= 2.5 ? COLORS.primary : COLORS.coral,
                         }))}
                     />
                     <View style={cardStyles.statsGrid}>
-                        <StatValue value={stats.avgMovieRating > 0 ? `${stats.avgMovieRating}â˜…` : 'â€”'} label="Avg Movie Rating" color={COLORS.primary} />
-                        <StatValue value={stats.avgEpisodeRating > 0 ? `${stats.avgEpisodeRating}â˜…` : 'â€”'} label="Avg Episode Rating" color={COLORS.teal} />
+                        <StatValue value={stats.avgMovieRating > 0 ? `${stats.avgMovieRating}★` : '—'} label="Avg Movie Rating" color={COLORS.primary} />
+                        <StatValue value={stats.avgEpisodeRating > 0 ? `${stats.avgEpisodeRating}★` : '—'} label="Avg Episode Rating" color={COLORS.teal} />
                     </View>
                 </View>
             ),
@@ -437,7 +437,7 @@ function buildCards(stats: WrappedStats, year: number, screenWidth: number): Car
                     {stats.rewatchCount > 0 && (
                         <View style={[cardStyles.infoBox, { marginTop: SPACING.m }]}>
                             <Text style={cardStyles.infoBoxLabel}>Rewatches</Text>
-                            <Text style={cardStyles.infoBoxValue}>{stats.rewatchCount} movie{stats.rewatchCount !== 1 ? 's' : ''} watched again</Text>
+                            <Text style={cardStyles.infoBoxValue}>{stats.rewatchCount} rewatch{stats.rewatchCount !== 1 ? 'es' : ''}{stats.mostRewatched ? ` · most: ${stats.mostRewatched.title} (${stats.mostRewatched.times}×)` : ''}</Text>
                         </View>
                     )}
                 </View>
@@ -512,7 +512,7 @@ function buildCards(stats: WrappedStats, year: number, screenWidth: number): Car
                     <SummaryRow icon="tv" label="Episodes" value={stats.totalEpisodes.toString()} />
                     <SummaryRow icon="time" label="Hours" value={stats.totalHoursWatched.toString()} />
                     <SummaryRow icon="flame" label="Best Streak" value={`${stats.longestStreak} days`} />
-                    <SummaryRow icon="star" label="Avg Movie Rating" value={stats.avgMovieRating > 0 ? `${stats.avgMovieRating}â˜…` : 'â€”'} />
+                    <SummaryRow icon="star" label="Avg Movie Rating" value={stats.avgMovieRating > 0 ? `${stats.avgMovieRating}★` : '—'} />
                     <SummaryRow icon="heart" label="Likes" value={stats.totalLikes.toString()} />
                     <SummaryRow icon="albums" label="Shows" value={stats.uniqueShowsWatched.toString()} />
                     <SummaryRow icon="layers" label="Seasons" value={stats.totalSeasonsStarted.toString()} />

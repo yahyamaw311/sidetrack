@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, LayoutAnimation, FlatList, RefreshControlProps } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, LayoutAnimation, FlatList, RefreshControlProps } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, SPACING, BORDER_RADIUS, LETTER_SPACING, getRatingColor } from '../constants/theme';
 import { CONFIG } from '../constants/config';
@@ -13,9 +13,13 @@ interface SeasonBrowserProps {
     displaySeasons: SeasonSummary[];
     currentEpisode: Episode | null;
     watchedEpisodeIds: Set<number>;
+    /** episodeId -> times watched (1 + explicit rewatches). */
+    episodeWatchCounts: Map<number, number>;
     onSelectEpisode: (ep: Episode) => void;
-    onOpenWatchedModal: (ep: Episode) => void;
-    onEditWatchedEntry: (ep: Episode) => void;
+    /** The log button of an episode was pressed; the screen decides what to offer. */
+    onEpisodeLogPress: (ep: Episode) => void;
+    /** Extra content for an expanded episode (e.g. its watch actions + diary). */
+    renderEpisodeExtras?: (ep: Episode) => React.ReactNode;
     ListHeaderComponent?: React.ReactElement;
     refreshControl?: React.ReactElement<RefreshControlProps>;
 }
@@ -25,13 +29,13 @@ const SeasonBrowserComponent: React.FC<SeasonBrowserProps> = ({
     displaySeasons,
     currentEpisode,
     watchedEpisodeIds,
+    episodeWatchCounts,
     onSelectEpisode,
-    onOpenWatchedModal,
-    onEditWatchedEntry,
+    onEpisodeLogPress,
+    renderEpisodeExtras,
     ListHeaderComponent,
     refreshControl,
 }) => {
-    const storeRemoveEpisode = useAppStore(s => s.removeEpisode);
     const isOffline = useAppStore(s => s.isOffline);
     const isMounted = useRef(true);
     useEffect(() => {
@@ -119,6 +123,7 @@ const SeasonBrowserComponent: React.FC<SeasonBrowserProps> = ({
         loadingEpisodeDetail,
         currentEpisodeId: currentEpisode?.id,
         watchedEpisodeIds,
+        episodeWatchCounts,
         expandedEpisodeId,
         episodeImdbRatings,
         episodeDetails,
@@ -128,6 +133,7 @@ const SeasonBrowserComponent: React.FC<SeasonBrowserProps> = ({
         loadingEpisodeDetail,
         currentEpisode?.id,
         watchedEpisodeIds,
+        episodeWatchCounts,
         expandedEpisodeId,
         episodeImdbRatings,
         episodeDetails,
@@ -275,43 +281,36 @@ const SeasonBrowserComponent: React.FC<SeasonBrowserProps> = ({
                             />
                         </View>
                     </TouchableOpacity>
-                    <TouchableOpacity
-                        style={[
-                            styles.epWatchButton,
-                            watchedEpisodeIds.has(ep.id) && styles.epWatchButtonDone,
-                        ]}
-                        onPress={() => {
-                            if (watchedEpisodeIds.has(ep.id)) {
-                                Alert.alert(
-                                    ep.name,
-                                    'What would you like to do?',
-                                    [
-                                        { text: 'Cancel', style: 'cancel' },
-                                        { text: 'Edit', onPress: () => onEditWatchedEntry(ep) },
-                                        {
-                                            text: 'Remove',
-                                            style: 'destructive',
-                                            onPress: async () => {
-                                                await storeRemoveEpisode(tvId, ep.id);
-                                            },
-                                        },
-                                    ]
-                                );
-                            } else {
-                                onOpenWatchedModal(ep);
-                            }
-                        }}
-                        activeOpacity={0.7}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        accessibilityRole="button"
-                        accessibilityLabel={watchedEpisodeIds.has(ep.id) ? `Episode ${ep.episode_number} watched, double tap for options` : `Mark episode ${ep.episode_number} as watched`}
-                    >
-                        <Ionicons
-                            name={watchedEpisodeIds.has(ep.id) ? "checkmark" : "add"}
-                            size={14}
-                            color={watchedEpisodeIds.has(ep.id) ? COLORS.teal : COLORS.text.muted}
-                        />
-                    </TouchableOpacity>
+                    {(() => {
+                        const count = episodeWatchCounts.get(ep.id) ?? 0;
+                        const watched = count > 0;
+                        return (
+                            <TouchableOpacity
+                                style={[
+                                    styles.epWatchButton,
+                                    watched && styles.epWatchButtonDone,
+                                    count > 1 && styles.epWatchButtonRewatched,
+                                ]}
+                                onPress={() => onEpisodeLogPress(ep)}
+                                activeOpacity={0.7}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                accessibilityRole="button"
+                                accessibilityLabel={watched
+                                    ? `Episode ${ep.episode_number} watched${count > 1 ? ` ${count} times` : ''}, double tap for options`
+                                    : `Mark episode ${ep.episode_number} as watched`}
+                            >
+                                {count > 1 ? (
+                                    <Text style={styles.epWatchCount}>{count}×</Text>
+                                ) : (
+                                    <Ionicons
+                                        name={watched ? 'checkmark' : 'add'}
+                                        size={14}
+                                        color={watched ? COLORS.teal : COLORS.text.muted}
+                                    />
+                                )}
+                            </TouchableOpacity>
+                        );
+                    })()}
                     {isEpExpanded && (
                         <View style={styles.epExpandedWrap}>
                             {isLoadingDetail ? (
@@ -362,6 +361,7 @@ const SeasonBrowserComponent: React.FC<SeasonBrowserProps> = ({
                             ) : (
                                 <Text style={styles.epExpandedOverview}>No additional details available.</Text>
                             )}
+                            {renderEpisodeExtras ? <View style={styles.epExtras}>{renderEpisodeExtras(ep)}</View> : null}
                         </View>
                     )}
                 </View>
@@ -372,9 +372,8 @@ const SeasonBrowserComponent: React.FC<SeasonBrowserProps> = ({
     }, [
         expandedSeason, loadingSeason, toggleSeason,
         currentEpisode?.id, expandedEpisodeId, episodeDetails,
-        loadingEpisodeDetail, episodeImdbRatings, watchedEpisodeIds,
-        onSelectEpisode, onOpenWatchedModal, onEditWatchedEntry,
-        storeRemoveEpisode, toggleEpisodeExpand, isOffline, seasonEpisodes,
+        loadingEpisodeDetail, episodeImdbRatings, watchedEpisodeIds, episodeWatchCounts,
+        onSelectEpisode, onEpisodeLogPress, renderEpisodeExtras, toggleEpisodeExpand, isOffline, seasonEpisodes,
     ]);
 
     return (
@@ -534,6 +533,18 @@ const styles = StyleSheet.create({
     epWatchButtonDone: {
         borderColor: COLORS.teal,
         backgroundColor: COLORS.tealMuted,
+    },
+    epExtras: {
+        marginTop: SPACING.m,
+    },
+    epWatchButtonRewatched: {
+        borderColor: COLORS.rewatchBorder,
+        backgroundColor: COLORS.rewatchMuted,
+    },
+    epWatchCount: {
+        fontFamily: FONTS.bodySemiBold,
+        fontSize: 10,
+        color: COLORS.rewatch,
     },
     epExpandedWrap: {
         backgroundColor: COLORS.surface,

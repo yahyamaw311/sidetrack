@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect } from 'react';
-import { View, StyleSheet, StatusBar } from 'react-native';
+import { View, Text, StyleSheet, StatusBar, TouchableOpacity } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
+import { Ionicons } from '@expo/vector-icons';
 import {
   SpaceGrotesk_500Medium,
   SpaceGrotesk_600SemiBold,
@@ -13,21 +14,18 @@ import {
   Inter_500Medium,
   Inter_600SemiBold,
 } from '@expo-google-fonts/inter';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MainNavigation } from './src/navigation/MainNavigation';
 import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { GDPRConsentModal } from './src/components/GDPRConsentModal';
 import { ApiKeyModal } from './src/components/ApiKeyModal';
 import { NetworkProvider } from './src/contexts/NetworkContext';
 import { ErrorNotifierProvider } from './src/contexts/ErrorNotifier';
-import { StorageProvider } from './src/services/StorageProvider';
-import { DetailCache } from './src/services/DetailCache';
 import { useAppStore } from './src/store/appStore';
-import { COLORS } from './src/constants/theme';
+import { COLORS, FONTS, SPACING, BORDER_RADIUS, TYPE } from './src/constants/theme';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-
-// Keep the splash screen visible while we fetch resources
-SplashScreen.preventAutoHideAsync();
+// Keep the splash screen visible while we load fonts and user data
+SplashScreen.preventAutoHideAsync().catch(() => { /* already hidden (fast refresh) */ });
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,12 +33,31 @@ const queryClient = new QueryClient({
       retry: 1,
       staleTime: 5 * 60 * 1000, // 5 minutes
       gcTime: 10 * 60 * 1000, // 10 minutes
+      refetchOnWindowFocus: false,
     },
   },
 });
 
+/** Shown instead of a blank screen when local storage can't be read on boot. */
+const BootError: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => (
+  <View style={styles.bootError} accessibilityRole="alert">
+    <View style={styles.bootIcon}>
+      <Ionicons name="alert-circle-outline" size={36} color={COLORS.coral} />
+    </View>
+    <Text style={styles.bootTitle}>Couldn't open your diary</Text>
+    <Text style={styles.bootBody}>
+      Sidetrack couldn't read its saved data. Nothing has been deleted. Try again, and if it keeps happening restart the app.
+    </Text>
+    <Text style={styles.bootDetail} numberOfLines={3}>{message}</Text>
+    <TouchableOpacity style={styles.bootButton} onPress={onRetry} accessibilityRole="button" accessibilityLabel="Try again">
+      <Ionicons name="refresh" size={18} color={COLORS.text.inverse} />
+      <Text style={styles.bootButtonText}>Try again</Text>
+    </TouchableOpacity>
+  </View>
+);
+
 export default function App() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     SpaceGrotesk_500Medium,
     SpaceGrotesk_600SemiBold,
     SpaceGrotesk_700Bold,
@@ -50,45 +67,38 @@ export default function App() {
   });
 
   const hydrated = useAppStore(s => s.hydrated);
+  const bootError = useAppStore(s => s.bootError);
+  const boot = useAppStore(s => s.boot);
 
+  useEffect(() => { boot(); }, [boot]);
 
-  useEffect(() => {
-    let cancelled = false;
-    // Trigger storage optimization and hydrate the store
-    StorageProvider.migrateToPartitionedStorage().then(async () => {
-      if (cancelled) return;
-      // Prune stale/excess detail cache entries from prior sessions
-      await DetailCache.pruneStaleEntries();
-      if (cancelled) return;
-      // Hydrate the centralized store after migration is complete
-      await useAppStore.getState().hydrate();
-    });
-    return () => { cancelled = true; };
-  }, []);
+  // Fonts failing to load must not brick the app: fall back to system fonts.
+  const fontsReady = fontsLoaded || !!fontError;
+  const ready = fontsReady && (hydrated || !!bootError);
 
-  const onLayoutRootView = useCallback(async () => {
-    if (fontsLoaded && hydrated) {
-      await SplashScreen.hideAsync();
-    }
-  }, [fontsLoaded, hydrated]);
+  const onLayoutRootView = useCallback(() => {
+    if (ready) SplashScreen.hideAsync().catch(() => {});
+  }, [ready]);
 
-  if (!fontsLoaded || !hydrated) {
-    return null;
-  }
+  if (!ready) return null;
 
   return (
     <SafeAreaProvider>
       <NetworkProvider>
         <ErrorNotifierProvider>
           <QueryClientProvider client={queryClient}>
-            <ErrorBoundary>
-              <View style={styles.container} onLayout={onLayoutRootView}>
-                <StatusBar barStyle="light-content" backgroundColor={COLORS.background} translucent={false} />
-                <MainNavigation />
-                <GDPRConsentModal />
-                <ApiKeyModal />
-              </View>
-            </ErrorBoundary>
+            <View style={styles.container} onLayout={onLayoutRootView}>
+              <StatusBar barStyle="light-content" backgroundColor={COLORS.background} translucent={false} />
+              {bootError && !hydrated ? (
+                <BootError message={bootError} onRetry={boot} />
+              ) : (
+                <ErrorBoundary>
+                  <MainNavigation />
+                  <GDPRConsentModal />
+                  <ApiKeyModal />
+                </ErrorBoundary>
+              )}
+            </View>
           </QueryClientProvider>
         </ErrorNotifierProvider>
       </NetworkProvider>
@@ -101,4 +111,33 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  bootError: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xl,
+    gap: SPACING.m,
+  },
+  bootIcon: {
+    width: 72,
+    height: 72,
+    borderRadius: BORDER_RADIUS.round,
+    backgroundColor: COLORS.coralMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bootTitle: { ...TYPE.title, color: COLORS.text.primary, textAlign: 'center' },
+  bootBody: { ...TYPE.body, color: COLORS.text.secondary, textAlign: 'center' },
+  bootDetail: { ...TYPE.caption, color: COLORS.text.muted, textAlign: 'center' },
+  bootButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.s,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: SPACING.l,
+    paddingVertical: SPACING.ms,
+    borderRadius: BORDER_RADIUS.round,
+    marginTop: SPACING.s,
+  },
+  bootButtonText: { fontFamily: FONTS.bodySemiBold, fontSize: 15, color: COLORS.text.inverse },
 });

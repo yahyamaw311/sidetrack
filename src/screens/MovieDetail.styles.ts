@@ -155,29 +155,6 @@ export const styles = StyleSheet.create({
     fontFamily: FONTS.bodyMedium,
     fontSize: 12,
   },
-  logButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.s,
-    paddingVertical: SPACING.m,
-    borderRadius: BORDER_RADIUS.s,
-    backgroundColor: COLORS.primary,
-    marginBottom: SPACING.s,
-  },
-  logButtonWatched: {
-    backgroundColor: COLORS.tealMuted,
-    borderWidth: 1,
-    borderColor: COLORS.teal,
-  },
-  logButtonText: {
-    color: COLORS.text.inverse,
-    fontFamily: FONTS.heading,
-    fontSize: 15,
-  },
-  logButtonTextWatched: {
-    color: COLORS.teal,
-  },
   actionRow: {
     flexDirection: 'row',
     gap: SPACING.s,

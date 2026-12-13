@@ -8,7 +8,10 @@ import { COLORS, GRADIENTS, getRatingColor } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 import { tmdbService } from '../services/tmdbService';
 import { Snackbar } from '../components/Snackbar';
-import { WatchedMovieModal } from '../components/WatchedMovieModal';
+import { LogEntrySheet } from '../components/LogEntrySheet';
+import { TitleDiary, WatchActions } from '../components/diary/TitleDiary';
+import { isLaterWatch } from '../services/logEntries';
+import { WatchedMovie } from '../types';
 import { FadeImage } from '../components/FadeImage';
 import { CreditList } from '../components/CreditList';
 import { useMovieDetail } from '../hooks/useMovieDetail';
@@ -35,17 +38,18 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
     trailerKey,
     trailerPlaying,
     setTrailerPlaying,
-    isWatched,
-    existingEntry,
-    ratingModalVisible,
-    setRatingModalVisible,
+    sheet,
+    openLogSheet,
+    closeLogSheet,
+    handleSubmitLog,
+    removeLog,
+    watchCount,
+    movieLogs,
     snackbar,
     setSnackbar,
     loadData,
     toggleWatchlist,
     toggleFavorite,
-    openLogModal,
-    handleConfirmLog,
   } = useMovieDetail(movieId);
   const [overviewExpanded, setOverviewExpanded] = useState(false);
 
@@ -148,23 +152,13 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
             ))}
           </View>
 
-          {/* Log as Watched Button */}
-          <TouchableOpacity
-            style={[styles.logButton, isWatched && styles.logButtonWatched]}
-            onPress={openLogModal}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel={isWatched ? 'Watched, double tap to edit' : 'Log as Watched'}
-          >
-            <Ionicons
-              name={isWatched ? "checkmark-circle" : "add-circle-outline"}
-              size={20}
-              color={isWatched ? COLORS.teal : COLORS.text.inverse}
-            />
-            <Text style={[styles.logButtonText, isWatched && styles.logButtonTextWatched]}>
-              {isWatched ? 'Watched' : 'Log as Watched'}
-            </Text>
-          </TouchableOpacity>
+          {/* Log / Watched + explicit Rewatch */}
+          <WatchActions
+            watchCount={watchCount}
+            onLog={() => openLogSheet('new')}
+            onEditLatest={() => openLogSheet('edit')}
+            onRewatch={() => openLogSheet('rewatch')}
+          />
 
           {/* Action Buttons */}
           <View style={styles.actionRow}>
@@ -200,6 +194,9 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
               </Text>
             </TouchableOpacity>
           </View>
+
+          {/* Every log of this movie (first watch + explicit rewatches) */}
+          <TitleDiary entries={movieLogs} onEdit={e => openLogSheet('edit', e as WatchedMovie)} />
 
           {/* Divider */}
           <View style={styles.divider} />
@@ -265,20 +262,21 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
       </ScrollView>
 
       {/* Log / Rate Modal */}
-      <WatchedMovieModal
-        visible={ratingModalVisible}
-        movie={movie}
-        onClose={() => setRatingModalVisible(false)}
-        onConfirm={handleConfirmLog}
-        initialData={existingEntry ? {
-          rating: existingEntry.rating,
-          liked: existingEntry.liked,
-          review: existingEntry.review,
-          tags: existingEntry.tags?.join(', '),
-          rewatch: existingEntry.rewatch,
-          noSpoilers: existingEntry.noSpoilers,
-          watchedDate: new Date(existingEntry.watchedDate),
-        } : null}
+      <LogEntrySheet
+        visible={!!sheet}
+        mode={sheet?.mode ?? 'new'}
+        entry={sheet?.entry ?? null}
+        watchCount={watchCount}
+        subject={{
+          title: movie.title,
+          subtitle: [movie.release_date?.split('-')[0], movie.runtime ? formatRuntime(movie.runtime) : null].filter(Boolean).join(' · '),
+          imagePath: movie.poster_path,
+          kind: 'movie',
+        }}
+        onClose={closeLogSheet}
+        onSubmit={handleSubmitLog}
+        onDelete={sheet?.entry ? () => removeLog(sheet.entry!.logId) : undefined}
+        rewatchLocked={!!sheet?.entry && isLaterWatch(sheet.entry, movieLogs)}
       />
 
       <Snackbar config={snackbar} onDismiss={() => setSnackbar(null)} />

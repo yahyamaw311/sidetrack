@@ -1,7 +1,35 @@
+/**
+ * StorageProvider — the only module that talks to AsyncStorage for user data.
+ *
+ * Design:
+ *  - Every collection is loaded once into an in-memory cache; reads are served
+ *    from memory, so a write no longer has to re-read and re-parse the whole
+ *    history first.
+ *  - Every read-modify-write runs under `storageMutex`, so two quick taps can
+ *    never interleave and lose an update.
+ *  - Writes are immutable: the cache is only replaced after AsyncStorage has
+ *    accepted the new value, and failures propagate to the caller (the store
+ *    uses that to roll back its optimistic update).
+ *  - A value that fails to parse is copied to a `__corrupt_<ts>` key before
+ *    falling back to an empty default, so data is never silently destroyed.
+ *  - Diary entries (movies / episodes) are keyed by `logId`; the schema is
+ *    versioned and migrated on boot (v1 keyed episodes by episodeId, which
+ *    made rewatches impossible).
+ */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { WatchedEpisode, QueuedItem, WatchedMovie, FavoriteMovie, CurrentlyWatchingItem, SearchResult } from '../types';
+import {
+  WatchedEpisode, QueuedItem, WatchedMovie, FavoriteMovie, CurrentlyWatchingItem, SearchResult, BackupFile,
+} from '../types';
+import { storageMutex } from './Mutex';
+import { notifyErrorGlobal } from '../contexts/ErrorNotifier';
+import {
+  entriesFromStored, indexByLogId, sanitizeEpisode, sanitizeMovie, sortByDateDesc,
+} from './logEntries';
 
-const STORAGE_KEYS = {
+export const SCHEMA_VERSION = 2;
+
+export const STORAGE_KEYS = {
+  SCHEMA_VERSION: '@sidetrack_schema_version',
   WATCHED: '@sidetrack_watched',
   FAVORITES: '@sidetrack_favorites',
   WATCHLIST: '@sidetrack_watchlist',
@@ -15,264 +43,238 @@ const STORAGE_KEYS = {
   TRENDING_TV: '@cache_trending_tv',
   TRENDING_MOVIE: '@cache_trending_movie',
   TOP_RATED_MOVIE: '@cache_top_rated_movie',
-};
+} as const;
 
-// --- Helper to get parsed JSON ---
-const getData = async <T>(key: string, defaultValue: T): Promise<T> => {
+export const DETAIL_CACHE_PREFIX = '@sidetrack_detail_cache_';
+const SEARCH_HISTORY_LIMIT = 10;
+
+type MovieMap = Record<string, WatchedMovie>;
+type EpisodeMap = Record<string, WatchedEpisode>;
+type WatchlistMap = Record<string, QueuedItem>;
+
+// ── Low-level JSON I/O ──────────────────────────────────────────────────────
+
+/** Read + parse. I/O errors throw (so we never overwrite data we failed to read). */
+const readJson = async <T>(key: string, fallback: T): Promise<T> => {
+  const raw = await AsyncStorage.getItem(key);
+  if (raw == null) return fallback;
   try {
-    const jsonValue = await AsyncStorage.getItem(key);
-    return jsonValue != null ? JSON.parse(jsonValue) : defaultValue;
-  } catch (e) {
-    console.error(`Error reading ${key}`, e);
-    return defaultValue;
+    return JSON.parse(raw) as T;
+  } catch {
+    // Quarantine the unreadable value instead of losing it on the next write.
+    const backupKey = `${key}__corrupt_${Date.now()}`;
+    try { await AsyncStorage.setItem(backupKey, raw); } catch { /* best effort */ }
+    console.warn(`[StorageProvider] corrupt JSON in ${key}, moved to ${backupKey}`);
+    notifyErrorGlobal('Some saved data was unreadable and has been set aside', 'storage');
+    return fallback;
   }
 };
 
-// --- Helper to set JSON ---
-const setData = async (key: string, value: any) => {
-  try {
-    const jsonValue = JSON.stringify(value);
-    await AsyncStorage.setItem(key, jsonValue);
-  } catch (e) {
-    console.error(`Error saving ${key}`, e);
-  }
+const writeJson = async (key: string, value: unknown): Promise<void> => {
+  await AsyncStorage.setItem(key, JSON.stringify(value));
 };
+
+/** Best-effort write for caches — never throws. */
+const writeJsonQuiet = async (key: string, value: unknown): Promise<void> => {
+  try { await writeJson(key, value); } catch (e) { console.warn(`[StorageProvider] cache write failed for ${key}`, e); }
+};
+
+// ── Cached collections ─────────────────────────────────────────────────────
+
+const memory = new Map<string, unknown>();
+
+interface CollectionSpec<T> {
+  key: string;
+  fallback: () => T;
+  /** Coerce whatever is stored (any historic shape) into the current shape. */
+  normalize?: (stored: unknown) => T;
+}
+
+const load = async <T>(spec: CollectionSpec<T>): Promise<T> => {
+  if (memory.has(spec.key)) return memory.get(spec.key) as T;
+  const stored = await readJson<unknown>(spec.key, spec.fallback());
+  const value = spec.normalize ? spec.normalize(stored) : (stored as T);
+  memory.set(spec.key, value);
+  return value;
+};
+
+/** Serialized, immutable read-modify-write. `fn` must return a NEW value. */
+const mutate = <T>(spec: CollectionSpec<T>, fn: (current: T) => T): Promise<T> =>
+  storageMutex.runExclusive(async () => {
+    const next = fn(await load(spec));
+    await writeJson(spec.key, next);
+    memory.set(spec.key, next); // only after a successful write
+    return next;
+  });
+
+const MOVIES: CollectionSpec<MovieMap> = {
+  key: STORAGE_KEYS.WATCHED_MOVIES,
+  fallback: () => ({}),
+  normalize: s => indexByLogId(entriesFromStored(s, sanitizeMovie)),
+};
+const EPISODES: CollectionSpec<EpisodeMap> = {
+  key: STORAGE_KEYS.WATCHED,
+  fallback: () => ({}),
+  normalize: s => indexByLogId(entriesFromStored(s, sanitizeEpisode)),
+};
+const isPlainObject = (s: unknown): s is Record<string, unknown> => !!s && typeof s === 'object' && !Array.isArray(s);
+const FAVORITE_EPISODES: CollectionSpec<Record<string, boolean>> = {
+  key: STORAGE_KEYS.FAVORITES, fallback: () => ({}), normalize: s => (isPlainObject(s) ? s as Record<string, boolean> : {}),
+};
+const FAVORITE_MOVIES: CollectionSpec<Record<string, FavoriteMovie>> = {
+  key: STORAGE_KEYS.FAVORITE_MOVIES, fallback: () => ({}), normalize: s => (isPlainObject(s) ? s as Record<string, FavoriteMovie> : {}),
+};
+const WATCHLIST: CollectionSpec<WatchlistMap> = {
+  key: STORAGE_KEYS.WATCHLIST, fallback: () => ({}), normalize: s => (isPlainObject(s) ? s as WatchlistMap : {}),
+};
+const CURRENTLY_WATCHING: CollectionSpec<CurrentlyWatchingItem[]> = {
+  key: STORAGE_KEYS.CURRENTLY_WATCHING, fallback: () => [], normalize: s => (Array.isArray(s) ? s : []),
+};
+const SEARCH_HISTORY: CollectionSpec<SearchResult[]> = {
+  key: STORAGE_KEYS.SEARCH_HISTORY, fallback: () => [], normalize: s => (Array.isArray(s) ? s : []),
+};
+
+const without = <V>(map: Record<string, V>, key: string): Record<string, V> => {
+  if (!(key in map)) return map;
+  const next = { ...map };
+  delete next[key];
+  return next;
+};
+
+const watchlistKey = (itemId: number, itemType: 'tv' | 'movie') => `${itemId}_${itemType}`;
+
+// ── Public API ─────────────────────────────────────────────────────────────
 
 export const StorageProvider = {
-  // --- Migration (no-op, data already in partitioned format) ---
-  migrateToPartitionedStorage: async () => {},
-
-  // --- Watched Status & Ratings ---
-
-  markEpisodeAsWatched: async (episode: WatchedEpisode) => {
-    const watched = await getData<Record<number, WatchedEpisode>>(STORAGE_KEYS.WATCHED, {});
-    watched[episode.episodeId] = episode;
-    await setData(STORAGE_KEYS.WATCHED, watched);
-  },
-
-  getWatchedEpisode: async (episodeId: number): Promise<WatchedEpisode | null> => {
-    const watched = await getData<Record<number, WatchedEpisode>>(STORAGE_KEYS.WATCHED, {});
-    return watched[episodeId] || null;
-  },
-
-  getAllWatchedEpisodes: async (): Promise<WatchedEpisode[]> => {
-    const watched = await getData<Record<number, WatchedEpisode>>(STORAGE_KEYS.WATCHED, {});
-    return Object.values(watched).sort((a, b) =>
-      new Date(b.watchedDate).getTime() - new Date(a.watchedDate).getTime()
-    );
-  },
-
-  getWatchedEpisodesForShow: async (seriesId: number): Promise<WatchedEpisode[]> => {
-    const watched = await getData<Record<number, WatchedEpisode>>(STORAGE_KEYS.WATCHED, {});
-    return Object.values(watched).filter(w => w.seriesId === seriesId);
-  },
-
-  removeWatchedEpisode: async (seriesIdOrEpisodeId: number, maybeEpisodeId?: number) => {
-    const episodeId = maybeEpisodeId !== undefined ? maybeEpisodeId : seriesIdOrEpisodeId;
-    const watched = await getData<Record<number, WatchedEpisode>>(STORAGE_KEYS.WATCHED, {});
-    delete watched[episodeId];
-    await setData(STORAGE_KEYS.WATCHED, watched);
-  },
-
-  // --- Favorites (Episodes) ---
-
-  toggleFavoriteEpisode: async (episodeId: number, isFavorite: boolean) => {
-    const favorites = await getData<Record<number, boolean>>(STORAGE_KEYS.FAVORITES, {});
-    if (isFavorite) {
-      favorites[episodeId] = true;
-    } else {
-      delete favorites[episodeId];
-    }
-    await setData(STORAGE_KEYS.FAVORITES, favorites);
-  },
-
-  isEpisodeFavorite: async (episodeId: number): Promise<boolean> => {
-    const favorites = await getData<Record<number, boolean>>(STORAGE_KEYS.FAVORITES, {});
-    return !!favorites[episodeId];
-  },
-
-  getAllFavorites: async (): Promise<number[]> => {
-    const favorites = await getData<Record<number, boolean>>(STORAGE_KEYS.FAVORITES, {});
-    return Object.keys(favorites).map(Number);
-  },
-
-  // --- Watchlist ---
-
-  addToWatchlist: async (item: QueuedItem) => {
-    const watchlist = await getData<Record<string, QueuedItem>>(STORAGE_KEYS.WATCHLIST, {});
-    const key = `${item.itemId}_${item.itemType}`;
-    watchlist[key] = item;
-    await setData(STORAGE_KEYS.WATCHLIST, watchlist);
-  },
-
-  removeFromWatchlist: async (itemId: number, itemType: 'tv' | 'movie') => {
-    const watchlist = await getData<Record<string, QueuedItem>>(STORAGE_KEYS.WATCHLIST, {});
-    const key = `${itemId}_${itemType}`;
-    delete watchlist[key];
-    await setData(STORAGE_KEYS.WATCHLIST, watchlist);
-  },
-
-  getWatchlist: async (): Promise<QueuedItem[]> => {
-    const watchlist = await getData<Record<string, QueuedItem>>(STORAGE_KEYS.WATCHLIST, {});
-    return Object.values(watchlist).sort((a, b) =>
-      new Date(b.addedDate).getTime() - new Date(a.addedDate).getTime()
-    );
-  },
-
-  // --- Watched Movies (History) ---
-
-  addToWatchedMovies: async (movie: WatchedMovie) => {
-    const watched = await getData<Record<string, WatchedMovie>>(STORAGE_KEYS.WATCHED_MOVIES, {});
-    // Use movieId + timestamp as key to allow multiple logs (rewatches)
-    const key = `${movie.movieId}_${movie.watchedDate}`;
-    watched[key] = movie;
-    await setData(STORAGE_KEYS.WATCHED_MOVIES, watched);
-  },
-
-  updateWatchedMovieRating: async (movieId: number, newRating: number, watchedDate?: string) => {
-    const watched = await getData<Record<string, WatchedMovie>>(STORAGE_KEYS.WATCHED_MOVIES, {});
-    const key = Object.keys(watched).find(k => {
-      if (watched[k].movieId !== movieId) return false;
-      if (watchedDate && watched[k].watchedDate !== watchedDate) return false;
-      return true;
+  /**
+   * Bring stored data up to SCHEMA_VERSION. Idempotent and crash-safe: each
+   * collection is rewritten in a single setItem, and the version is bumped last.
+   */
+  migrate: async (): Promise<void> => {
+    const current = Number(await AsyncStorage.getItem(STORAGE_KEYS.SCHEMA_VERSION)) || 1;
+    if (current >= SCHEMA_VERSION) return;
+    await storageMutex.runExclusive(async () => {
+      memory.delete(MOVIES.key);
+      memory.delete(EPISODES.key);
+      const movies = await load(MOVIES);
+      const episodes = await load(EPISODES);
+      await writeJson(MOVIES.key, movies);
+      await writeJson(EPISODES.key, episodes);
+      await AsyncStorage.setItem(STORAGE_KEYS.SCHEMA_VERSION, String(SCHEMA_VERSION));
     });
-    if (key) {
-      watched[key].rating = newRating;
-      await setData(STORAGE_KEYS.WATCHED_MOVIES, watched);
-    }
   },
 
-  removeFromWatchedMovies: async (movieId: number, watchedDate?: string) => {
-    const watched = await getData<Record<string, WatchedMovie>>(STORAGE_KEYS.WATCHED_MOVIES, {});
-    // Find the matching entry (by movieId + optional watchedDate for precision)
-    const keyToDelete = Object.keys(watched).find(key => {
-      const entry = watched[key];
-      if (entry.movieId !== movieId) return false;
-      if (watchedDate && entry.watchedDate !== watchedDate) return false;
-      return true;
-    });
-    if (keyToDelete) {
-      delete watched[keyToDelete];
-      await setData(STORAGE_KEYS.WATCHED_MOVIES, watched);
-    }
+  // ── Movie diary ──
+
+  getWatchedMovies: async (): Promise<WatchedMovie[]> =>
+    sortByDateDesc(Object.values(await load(MOVIES))),
+
+  /** Insert or replace a movie log by its logId. */
+  saveMovieLog: async (entry: WatchedMovie): Promise<void> => {
+    await mutate(MOVIES, map => ({ ...map, [entry.logId]: entry }));
   },
 
-  updateWatchedMovie: async (newMovie: WatchedMovie, oldWatchedDate: string) => {
-    const watched = await getData<Record<string, WatchedMovie>>(STORAGE_KEYS.WATCHED_MOVIES, {});
-    // find old key
-    const keyToDelete = Object.keys(watched).find(key => {
-      const entry = watched[key];
-      return entry.movieId === newMovie.movieId && entry.watchedDate === oldWatchedDate;
-    });
-    if (keyToDelete) {
-      delete watched[keyToDelete];
-    }
-    const newKey = `${newMovie.movieId}_${newMovie.watchedDate}`;
-    watched[newKey] = newMovie;
-    await setData(STORAGE_KEYS.WATCHED_MOVIES, watched);
+  deleteMovieLog: async (logId: string): Promise<void> => {
+    await mutate(MOVIES, map => without(map, logId));
   },
 
-  getWatchedMovies: async (): Promise<WatchedMovie[]> => {
-    const watched = await getData<Record<string, WatchedMovie>>(STORAGE_KEYS.WATCHED_MOVIES, {});
-    let dirty = false;
-    for (const key in watched) {
-      if (watched[key].rating !== null && watched[key].rating !== undefined && watched[key].rating > 5) {
-        watched[key].rating = watched[key].rating / 2;
-        dirty = true;
-      }
-    }
-    if (dirty) await setData(STORAGE_KEYS.WATCHED_MOVIES, watched);
+  // ── Episode diary ──
 
-    return Object.values(watched).sort((a, b) =>
-      new Date(b.watchedDate).getTime() - new Date(a.watchedDate).getTime()
-    );
+  getAllWatchedEpisodes: async (): Promise<WatchedEpisode[]> =>
+    sortByDateDesc(Object.values(await load(EPISODES))),
+
+  getEpisodeLogs: async (episodeId: number): Promise<WatchedEpisode[]> =>
+    sortByDateDesc(Object.values(await load(EPISODES)).filter(e => e.episodeId === episodeId)),
+
+  saveEpisodeLog: async (entry: WatchedEpisode): Promise<void> => {
+    await mutate(EPISODES, map => ({ ...map, [entry.logId]: entry }));
   },
 
-  isMovieWatched: async (movieId: number): Promise<WatchedMovie | null> => {
-    const watched = await getData<Record<string, WatchedMovie>>(STORAGE_KEYS.WATCHED_MOVIES, {});
-    const entry = Object.values(watched).find(m => m.movieId === movieId);
-    return entry || null;
+  deleteEpisodeLog: async (logId: string): Promise<void> => {
+    await mutate(EPISODES, map => without(map, logId));
   },
 
-  // --- Favorite Movies ---
-
-  toggleFavoriteMovie: async (movieId: number, isFavorite: boolean, movieInfo?: FavoriteMovie) => {
-    const favorites = await getData<Record<number, FavoriteMovie>>(STORAGE_KEYS.FAVORITE_MOVIES, {});
-    if (isFavorite && movieInfo) {
-      favorites[movieId] = movieInfo;
-    } else {
-      delete favorites[movieId];
-    }
-    await setData(STORAGE_KEYS.FAVORITE_MOVIES, favorites);
-  },
-
-  isMovieFavorite: async (movieId: number): Promise<boolean> => {
-    const favorites = await getData<Record<number, FavoriteMovie>>(STORAGE_KEYS.FAVORITE_MOVIES, {});
-    return !!favorites[movieId];
-  },
-
-  getAllFavoriteMovies: async (): Promise<FavoriteMovie[]> => {
-    const favorites = await getData<Record<number, FavoriteMovie>>(STORAGE_KEYS.FAVORITE_MOVIES, {});
-    return Object.values(favorites);
-  },
-
-  // --- Currently Watching ---
-
-  addToCurrentlyWatching: async (item: CurrentlyWatchingItem) => {
-    const list = await getData<CurrentlyWatchingItem[]>(STORAGE_KEYS.CURRENTLY_WATCHING, []);
-    // Remove if already exists, then add to front
-    const filtered = list.filter(i => i.seriesId !== item.seriesId);
-    filtered.unshift({ ...item, lastUpdated: new Date().toISOString() });
-    await setData(STORAGE_KEYS.CURRENTLY_WATCHING, filtered);
-  },
-
-  removeFromCurrentlyWatching: async (seriesId: number) => {
-    const list = await getData<CurrentlyWatchingItem[]>(STORAGE_KEYS.CURRENTLY_WATCHING, []);
-    await setData(STORAGE_KEYS.CURRENTLY_WATCHING, list.filter(i => i.seriesId !== seriesId));
-  },
-
-  getCurrentlyWatching: async (): Promise<CurrentlyWatchingItem[]> => {
-    return await getData<CurrentlyWatchingItem[]>(STORAGE_KEYS.CURRENTLY_WATCHING, []);
-  },
-
-  /** Check if all episodes of a show have been watched */
+  /** True when every regular-season episode of a show has at least one log. */
   isShowFullyWatched: async (seriesId: number, totalEpisodesBySeasons: Record<number, number>): Promise<boolean> => {
-    const watched = await getData<Record<number, WatchedEpisode>>(STORAGE_KEYS.WATCHED, {});
-    const watchedForShow = Object.values(watched).filter(w => w.seriesId === seriesId);
-    // Count total expected episodes (skip season 0 / specials)
+    const episodes = Object.values(await load(EPISODES));
     let totalExpected = 0;
     for (const [season, count] of Object.entries(totalEpisodesBySeasons)) {
       if (Number(season) > 0) totalExpected += count;
     }
-    // Count unique watched episodes
-    const watchedIds = new Set(watchedForShow.map(w => w.episodeId));
-    return watchedIds.size >= totalExpected;
+    const watchedIds = new Set(
+      episodes.filter(w => w.seriesId === seriesId && w.seasonNumber > 0).map(w => w.episodeId),
+    );
+    return totalExpected > 0 && watchedIds.size >= totalExpected;
   },
 
-  // --- Search History (recently tapped items) ---
-  getSearchHistory: async (): Promise<SearchResult[]> => {
-    return await getData<SearchResult[]>(STORAGE_KEYS.SEARCH_HISTORY, []);
+  // ── Favorites (episodes) ──
+
+  toggleFavoriteEpisode: async (episodeId: number, isFavorite: boolean): Promise<void> => {
+    await mutate(FAVORITE_EPISODES, map => (isFavorite ? { ...map, [episodeId]: true } : without(map, String(episodeId))));
   },
 
-  addSearchHistoryItem: async (item: SearchResult) => {
-    const MAX_ITEMS = 10;
-    const history = await getData<SearchResult[]>(STORAGE_KEYS.SEARCH_HISTORY, []);
-    // Remove duplicate by id+media_type
-    const filtered = history.filter(h => !(h.id === item.id && h.media_type === item.media_type));
-    filtered.unshift(item);
-    await setData(STORAGE_KEYS.SEARCH_HISTORY, filtered.slice(0, MAX_ITEMS));
+  isEpisodeFavorite: async (episodeId: number): Promise<boolean> => !!(await load(FAVORITE_EPISODES))[episodeId],
+
+  getAllFavorites: async (): Promise<number[]> => Object.keys(await load(FAVORITE_EPISODES)).map(Number),
+
+  // ── Favorites (movies) ──
+
+  toggleFavoriteMovie: async (movieId: number, isFavorite: boolean, movieInfo?: FavoriteMovie): Promise<void> => {
+    await mutate(FAVORITE_MOVIES, map =>
+      (isFavorite && movieInfo ? { ...map, [movieId]: movieInfo } : without(map, String(movieId))));
   },
 
-  removeSearchHistoryItem: async (id: number, mediaType: string) => {
-    const history = await getData<SearchResult[]>(STORAGE_KEYS.SEARCH_HISTORY, []);
-    await setData(STORAGE_KEYS.SEARCH_HISTORY, history.filter(h => !(h.id === id && h.media_type === mediaType)));
+  isMovieFavorite: async (movieId: number): Promise<boolean> => !!(await load(FAVORITE_MOVIES))[movieId],
+
+  getAllFavoriteMovies: async (): Promise<FavoriteMovie[]> => Object.values(await load(FAVORITE_MOVIES)),
+
+  // ── Watchlist ──
+
+  addToWatchlist: async (item: QueuedItem): Promise<void> => {
+    await mutate(WATCHLIST, map => ({ ...map, [watchlistKey(item.itemId, item.itemType)]: item }));
   },
 
-  clearSearchHistory: async () => {
-    await setData(STORAGE_KEYS.SEARCH_HISTORY, []);
+  removeFromWatchlist: async (itemId: number, itemType: 'tv' | 'movie'): Promise<void> => {
+    await mutate(WATCHLIST, map => without(map, watchlistKey(itemId, itemType)));
   },
 
-  // --- Consent & API Key ---
+  getWatchlist: async (): Promise<QueuedItem[]> =>
+    Object.values(await load(WATCHLIST)).sort((a, b) => Date.parse(b.addedDate) - Date.parse(a.addedDate)),
+
+  // ── Currently watching ──
+
+  addToCurrentlyWatching: async (item: CurrentlyWatchingItem): Promise<void> => {
+    await mutate(CURRENTLY_WATCHING, list => [
+      { ...item, lastUpdated: new Date().toISOString() },
+      ...list.filter(i => i.seriesId !== item.seriesId),
+    ]);
+  },
+
+  removeFromCurrentlyWatching: async (seriesId: number): Promise<void> => {
+    await mutate(CURRENTLY_WATCHING, list => list.filter(i => i.seriesId !== seriesId));
+  },
+
+  getCurrentlyWatching: async (): Promise<CurrentlyWatchingItem[]> => load(CURRENTLY_WATCHING),
+
+  // ── Search history (recently tapped items) ──
+
+  getSearchHistory: async (): Promise<SearchResult[]> => load(SEARCH_HISTORY),
+
+  addSearchHistoryItem: async (item: SearchResult): Promise<void> => {
+    await mutate(SEARCH_HISTORY, list =>
+      [item, ...list.filter(h => !(h.id === item.id && h.media_type === item.media_type))].slice(0, SEARCH_HISTORY_LIMIT));
+  },
+
+  removeSearchHistoryItem: async (id: number, mediaType: string): Promise<void> => {
+    await mutate(SEARCH_HISTORY, list => list.filter(h => !(h.id === id && h.media_type === mediaType)));
+  },
+
+  clearSearchHistory: async (): Promise<void> => {
+    await mutate(SEARCH_HISTORY, () => []);
+  },
+
+  // ── Consent & API key ──
+
   hasGivenConsent: async (): Promise<boolean | null> => {
     try {
       const value = await AsyncStorage.getItem(STORAGE_KEYS.CONSENT_GIVEN);
@@ -282,7 +284,7 @@ export const StorageProvider = {
     }
   },
 
-  setConsentGiven: async (given: boolean) => {
+  setConsentGiven: async (given: boolean): Promise<void> => {
     await AsyncStorage.setItem(STORAGE_KEYS.CONSENT_GIVEN, JSON.stringify(given));
   },
 
@@ -294,50 +296,90 @@ export const StorageProvider = {
     }
   },
 
-  setTmdbApiKey: async (key: string) => {
+  setTmdbApiKey: async (key: string): Promise<void> => {
     await AsyncStorage.setItem(STORAGE_KEYS.TMDB_API_KEY, key);
   },
 
-  // --- Onboarding ---
+  // ── Onboarding ──
+
   hasCompletedOnboarding: async (): Promise<boolean> => {
     try {
-      const value = await AsyncStorage.getItem(STORAGE_KEYS.ONBOARDING_COMPLETE);
-      return value === 'true';
+      return (await AsyncStorage.getItem(STORAGE_KEYS.ONBOARDING_COMPLETE)) === 'true';
     } catch {
       return false;
     }
   },
 
-  completeOnboarding: async () => {
+  completeOnboarding: async (): Promise<void> => {
     try {
       await AsyncStorage.setItem(STORAGE_KEYS.ONBOARDING_COMPLETE, 'true');
     } catch (e) {
-      console.error('Error saving onboarding flag', e);
+      console.warn('[StorageProvider] failed to save onboarding flag', e);
     }
   },
 
-  // --- Discovery Caching (Offline) ---
-  getTrendingCache: async (): Promise<SearchResult[]> => {
-    return await getData<SearchResult[]>(STORAGE_KEYS.TRENDING_TV, []);
+  // ── Discovery caches (offline fallbacks; best effort) ──
+
+  getTrendingCache: async (): Promise<SearchResult[]> => readJson<SearchResult[]>(STORAGE_KEYS.TRENDING_TV, []).catch(() => []),
+  setTrendingCache: (data: SearchResult[]) => writeJsonQuiet(STORAGE_KEYS.TRENDING_TV, data),
+  getTrendingMovieCache: async (): Promise<SearchResult[]> => readJson<SearchResult[]>(STORAGE_KEYS.TRENDING_MOVIE, []).catch(() => []),
+  setTrendingMovieCache: (data: SearchResult[]) => writeJsonQuiet(STORAGE_KEYS.TRENDING_MOVIE, data),
+  getTopRatedMovieCache: async (): Promise<SearchResult[]> => readJson<SearchResult[]>(STORAGE_KEYS.TOP_RATED_MOVIE, []).catch(() => []),
+  setTopRatedMovieCache: (data: SearchResult[]) => writeJsonQuiet(STORAGE_KEYS.TOP_RATED_MOVIE, data),
+
+  // ── Maintenance ──
+
+  /** Remove cached TMDB detail pages and discovery caches. User data is untouched. */
+  clearApiCaches: async (): Promise<number> => {
+    const keys = (await AsyncStorage.getAllKeys()).filter(k =>
+      k.startsWith(DETAIL_CACHE_PREFIX) || k.startsWith('@cache_'));
+    if (keys.length > 0) await AsyncStorage.multiRemove(keys);
+    return keys.length;
   },
 
-  setTrendingCache: async (data: SearchResult[]) => {
-    await setData(STORAGE_KEYS.TRENDING_TV, data);
+  /** Permanently delete everything this app stored, and drop the memory cache. */
+  clearAllData: async (): Promise<void> => {
+    await storageMutex.runExclusive(async () => {
+      await AsyncStorage.clear();
+      memory.clear();
+      await AsyncStorage.setItem(STORAGE_KEYS.SCHEMA_VERSION, String(SCHEMA_VERSION));
+    });
   },
 
-  getTrendingMovieCache: async (): Promise<SearchResult[]> => {
-    return await getData<SearchResult[]>(STORAGE_KEYS.TRENDING_MOVIE, []);
+  /** Snapshot of all user data (no API key, no consent, no caches). */
+  exportUserData: async (): Promise<BackupFile> => ({
+    app: 'sidetrack',
+    schemaVersion: SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    data: {
+      watchedMovies: await StorageProvider.getWatchedMovies(),
+      watchedEpisodes: await StorageProvider.getAllWatchedEpisodes(),
+      watchlist: await StorageProvider.getWatchlist(),
+      favoriteMovies: await StorageProvider.getAllFavoriteMovies(),
+      favoriteEpisodeIds: await StorageProvider.getAllFavorites(),
+      currentlyWatching: await StorageProvider.getCurrentlyWatching(),
+    },
+  }),
+
+  /**
+   * Write a full, already-validated data set. Each collection is a single
+   * setItem; the memory cache is only updated after every write succeeded.
+   */
+  replaceUserData: async (data: BackupFile['data']): Promise<void> => {
+    await storageMutex.runExclusive(async () => {
+      const next: Array<[string, unknown]> = [
+        [MOVIES.key, indexByLogId(data.watchedMovies)],
+        [EPISODES.key, indexByLogId(data.watchedEpisodes)],
+        [WATCHLIST.key, Object.fromEntries(data.watchlist.map(i => [watchlistKey(i.itemId, i.itemType), i]))],
+        [FAVORITE_MOVIES.key, Object.fromEntries(data.favoriteMovies.map(f => [f.movieId, f]))],
+        [FAVORITE_EPISODES.key, Object.fromEntries(data.favoriteEpisodeIds.map(id => [id, true]))],
+        [CURRENTLY_WATCHING.key, data.currentlyWatching],
+      ];
+      await AsyncStorage.multiSet(next.map(([k, v]) => [k, JSON.stringify(v)]));
+      for (const [k, v] of next) memory.set(k, v);
+    });
   },
 
-  setTrendingMovieCache: async (data: SearchResult[]) => {
-    await setData(STORAGE_KEYS.TRENDING_MOVIE, data);
-  },
-
-  getTopRatedMovieCache: async (): Promise<SearchResult[]> => {
-    return await getData<SearchResult[]>(STORAGE_KEYS.TOP_RATED_MOVIE, []);
-  },
-
-  setTopRatedMovieCache: async (data: SearchResult[]) => {
-    await setData(STORAGE_KEYS.TOP_RATED_MOVIE, data);
-  },
+  /** Test hook: forget the in-memory cache so the next read hits AsyncStorage. */
+  __resetMemoryCache: () => memory.clear(),
 };

@@ -93,8 +93,14 @@ if (_prev > 0) {
   inFlightRequests = new Map();
 }
 
-// Periodic sweep to proactively remove expired entries (once per minute)
-setInterval(() => {
+// Periodic sweep to proactively remove expired entries (once per minute).
+// The handle lives on globalThis so a hot reload clears the previous interval
+// instead of stacking a new one; the sweep is a no-op while the cache is empty.
+const _sweepKey = Symbol.for('__tmdb_sweep__');
+const _prevSweep = (globalThis as any)[_sweepKey];
+if (_prevSweep) clearInterval(_prevSweep);
+(globalThis as any)[_sweepKey] = setInterval(() => {
+  if (cache.size === 0) return;
   const now = Date.now();
   for (const [key, entry] of cache.entries()) {
     if (now - entry.timestamp >= CACHE_TTL) {

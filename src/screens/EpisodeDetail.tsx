@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, Suspense, lazy } from 'react';
+import React, { useEffect, useState, useRef, useCallback, Suspense, lazy } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ImageBackground, ActivityIndicator, Animated, RefreshControl, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -7,12 +7,16 @@ const YoutubePlayer: any = lazy(() => import('react-native-youtube-iframe'));
 import { COLORS, SPACING, BORDER_RADIUS, GRADIENTS, getRatingColor } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 import { tmdbService } from '../services/tmdbService';
-import { WatchedEpisodeModal } from '../components/WatchedEpisodeModal';
+import { LogEntrySheet } from '../components/LogEntrySheet';
+import { ActionSheet, ActionSheetConfig } from '../components/ui/ActionSheet';
 import { SeasonBrowser } from '../components/SeasonBrowser';
 import { Snackbar } from '../components/Snackbar';
 import { EpisodeDetailSkeleton } from '../components/episode/EpisodeDetailSkeleton';
 import { CreditList } from '../components/CreditList';
 import { useEpisodeDetail } from '../hooks/useEpisodeDetail';
+import { Episode, WatchedEpisode } from '../types';
+import { TitleDiary, WatchActions } from '../components/diary/TitleDiary';
+import { isLaterWatch } from '../services/logEntries';
 import { styles } from './EpisodeDetail.styles';
 
 interface EpisodeDetailProps {
@@ -33,26 +37,25 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
     refreshing,
     loadError,
     showImdbRating,
-    watchedModalVisible,
-    setWatchedModalVisible,
-    watchedEpisode,
-    setWatchedEpisode,
     watchedEpisodeIds,
-    editInitialData,
-    setEditInitialData,
+    episodeWatchCounts,
+    logsForEpisode,
+    sheet,
+    openLogSheet,
+    closeLogSheet,
+    handleSubmitLog,
+    removeLog,
     snackbar,
     setSnackbar,
     trailerKey,
     loadData,
-    openWatchedModal,
-    openEditWatchedModal,
-    handleConfirmWatched,
     selectEpisode,
     toggleWatchlist,
     toggleFavorite,
     handleRefresh,
   } = useEpisodeDetail(tvId, initialSeason, initialEpisode);
 
+  const [actionSheet, setActionSheet] = useState<ActionSheetConfig | null>(null);
   const [trailerExpanded, setTrailerExpanded] = useState(false);
   const [trailerReady, setTrailerReady] = useState(false);
   const [overviewExpanded, setOverviewExpanded] = useState(false);
@@ -73,6 +76,53 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
     }
     return undefined;
   }, [trailerExpanded, trailerReady, trailerShimmerAnim]);
+
+  /** Unwatched → log it. Watched → offer edit / remove of the latest log. */
+  const handleEpisodeLogPress = (ep: Episode) => {
+    const latest = logsForEpisode(ep.id)[0];
+    if (!latest) {
+      openLogSheet(ep, 'new');
+      return;
+    }
+    const count = episodeWatchCounts.get(ep.id) ?? 1;
+    setActionSheet({
+      title: `S${ep.season_number}E${ep.episode_number} · ${ep.name}`,
+      message: count > 1 ? `Watched ${count} times` : 'Watched once',
+      options: [
+        {
+          label: 'Log a rewatch',
+          description: `Adds watch #${count + 1} — counts again in your log`,
+          icon: 'repeat',
+          tone: 'rewatch',
+          onPress: () => openLogSheet(ep, 'rewatch'),
+        },
+        { label: 'Edit latest log', icon: 'create-outline', onPress: () => openLogSheet(ep, 'edit', latest) },
+        {
+          label: count > 1 ? 'Remove latest log' : 'Remove log',
+          description: count > 1 ? 'Earlier watches stay in your diary' : undefined,
+          icon: 'trash-outline',
+          tone: 'destructive',
+          onPress: () => { removeLog(latest.logId); },
+        },
+      ],
+    });
+  };
+
+  // Stable render prop: an inline closure re-rendered every SeasonBrowser row.
+  const renderEpisodeExtras = useCallback((ep: Episode) => {
+    const logs = logsForEpisode(ep.id);
+    return (
+      <>
+        <WatchActions
+          watchCount={logs.length}
+          onLog={() => openLogSheet(ep, 'new')}
+          onEditLatest={() => openLogSheet(ep, 'edit')}
+          onRewatch={() => openLogSheet(ep, 'rewatch')}
+        />
+        <TitleDiary title="Episode diary" entries={logs} onEdit={e => openLogSheet(ep, 'edit', e as WatchedEpisode)} />
+      </>
+    );
+  }, [logsForEpisode, openLogSheet]);
 
   const formatRuntime = (mins?: number): string | null => {
     if (!mins) return null;
@@ -116,9 +166,10 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
         displaySeasons={displaySeasons}
         currentEpisode={episode}
         watchedEpisodeIds={watchedEpisodeIds}
+        episodeWatchCounts={episodeWatchCounts}
         onSelectEpisode={selectEpisode}
-        onOpenWatchedModal={openWatchedModal}
-        onEditWatchedEntry={openEditWatchedModal}
+        onEpisodeLogPress={handleEpisodeLogPress}
+        renderEpisodeExtras={renderEpisodeExtras}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -348,14 +399,23 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
       )}
 
       {/* Watched Episode Modal */}
-      <WatchedEpisodeModal
-        visible={watchedModalVisible}
-        episode={watchedEpisode}
-        show={show}
-        onClose={() => { setWatchedModalVisible(false); setWatchedEpisode(null); setEditInitialData(null); }}
-        onConfirm={handleConfirmWatched}
-        initialData={editInitialData}
+      <LogEntrySheet
+        visible={!!sheet}
+        mode={sheet?.mode ?? 'new'}
+        entry={sheet?.entry ?? null}
+        watchCount={sheet ? (episodeWatchCounts.get(sheet.episode.id) ?? 0) : 0}
+        subject={sheet ? {
+          title: `${show.name} · S${sheet.episode.season_number}E${sheet.episode.episode_number}`,
+          subtitle: sheet.episode.name,
+          imagePath: sheet.episode.still_path,
+          kind: 'episode',
+        } : null}
+        onClose={closeLogSheet}
+        onSubmit={handleSubmitLog}
+        onDelete={sheet?.entry ? () => removeLog(sheet.entry!.logId) : undefined}
+        rewatchLocked={!!sheet?.entry && isLaterWatch(sheet.entry, logsForEpisode(sheet.episode.id))}
       />
+      <ActionSheet config={actionSheet} onClose={() => setActionSheet(null)} />
       <Snackbar config={snackbar} onDismiss={() => setSnackbar(null)} />
     </View>
   );

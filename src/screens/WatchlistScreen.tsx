@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 
-import { COLORS, FONTS, SPACING, BORDER_RADIUS, LETTER_SPACING } from '../constants/theme';
+import { COLORS, FONTS, SPACING, BORDER_RADIUS, LETTER_SPACING, TYPE } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 import { tmdbService } from '../services/tmdbService';
 import { SwipeableRow } from '../components/SwipeableRow';
@@ -232,10 +232,8 @@ const styles = StyleSheet.create({
     gap: SPACING.s,
   },
   headerTitle: {
+    ...TYPE.display,
     color: COLORS.primary,
-    fontFamily: FONTS.display,
-    fontSize: 28,
-    letterSpacing: -0.5,
   },
   countBadge: {
     paddingHorizontal: SPACING.s,

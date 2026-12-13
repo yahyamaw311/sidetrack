@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useCallback } from 'react';
 import { Text, StyleSheet, Animated, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLORS, FONTS, SPACING, BORDER_RADIUS } from '../constants/theme';
+import { COLORS, FONTS, SPACING, BORDER_RADIUS, TYPE } from '../constants/theme';
 
 export interface SnackbarConfig {
     message: string;
     type?: 'success' | 'error' | 'info';
     duration?: number;
+    /** Optional inline action, e.g. Undo. Tapping it also dismisses the bar. */
+    action?: { label: string; onPress: () => void };
 }
 
 interface SnackbarProps {
@@ -32,12 +34,18 @@ export const Snackbar: React.FC<SnackbarProps> = ({ config, onDismiss }) => {
     const translateY = useRef(new Animated.Value(80)).current;
     const opacity = useRef(new Animated.Value(0)).current;
     const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const configRef = useRef(config);
+    configRef.current = config;
 
     const hide = useCallback(() => {
+        const hiding = configRef.current;
         Animated.parallel([
             Animated.timing(translateY, { toValue: 80, duration: 250, useNativeDriver: true }),
             Animated.timing(opacity, { toValue: 0, duration: 250, useNativeDriver: true }),
-        ]).start(() => onDismiss());
+        ]).start(() => {
+            // Don't dismiss a newer message that replaced this one mid-animation.
+            if (configRef.current === hiding) onDismiss();
+        });
     }, [onDismiss, translateY, opacity]);
 
     useEffect(() => {
@@ -78,10 +86,27 @@ export const Snackbar: React.FC<SnackbarProps> = ({ config, onDismiss }) => {
                 style={styles.touchable}
                 onPress={hide}
                 activeOpacity={0.8}
+                accessibilityRole="alert"
+                accessibilityLabel={config.message}
+                accessibilityHint="Double tap to dismiss"
             >
                 <Ionicons name={icon.name} size={20} color={icon.color} />
-                <Text style={[styles.message, { color: icon.color }]}>{config.message}</Text>
+                <Text style={[styles.message, { color: icon.color }]} numberOfLines={2}>{config.message}</Text>
             </TouchableOpacity>
+            {config.action && (
+                <TouchableOpacity
+                    style={styles.action}
+                    onPress={() => {
+                        config.action?.onPress();
+                        hide();
+                    }}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={config.action.label}
+                >
+                    <Text style={styles.actionText}>{config.action.label}</Text>
+                </TouchableOpacity>
+            )}
         </Animated.View>
     );
 };
@@ -98,6 +123,20 @@ const styles = StyleSheet.create({
         borderColor: COLORS.white.alpha06,
         zIndex: 9999,
         elevation: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: SPACING.s,
+    },
+    action: {
+        paddingHorizontal: SPACING.ms,
+        paddingVertical: SPACING.xs,
+        borderRadius: BORDER_RADIUS.round,
+        backgroundColor: COLORS.white.alpha10,
+    },
+    actionText: {
+        ...TYPE.bodyStrong,
+        fontSize: 14,
+        color: COLORS.text.primary,
     },
     touchable: {
         flexDirection: 'row',

@@ -1,8 +1,14 @@
 import { StyleSheet } from 'react-native';
-import { COLORS, FONTS, SPACING, BORDER_RADIUS } from '../constants/theme';
+import { COLORS, FONTS, SPACING, BORDER_RADIUS, TYPE } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 
 export const styles = StyleSheet.create({
+  segmented: {
+    marginHorizontal: SPACING.m,
+  },
+  emptyState: {
+    paddingBottom: CONFIG.LAYOUT.TAB_BAR_FULL_HEIGHT,
+  },
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -18,10 +24,8 @@ export const styles = StyleSheet.create({
     gap: SPACING.s,
   },
   headerTitle: {
+    ...TYPE.display,
     color: COLORS.primary,
-    fontFamily: FONTS.display,
-    fontSize: 28,
-    letterSpacing: -0.5,
   },
   countBadge: {
     paddingHorizontal: SPACING.s,
@@ -196,42 +200,14 @@ export const styles = StyleSheet.create({
     borderColor: COLORS.primary,
   },
   filterContainer: {
-    paddingVertical: SPACING.xs,
-    marginBottom: SPACING.s,
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.s,
+    gap: SPACING.s,
   },
   filterScroll: {
     paddingHorizontal: SPACING.m,
     gap: SPACING.s,
     alignItems: 'center',
-  },
-  filterChip: {
-    paddingHorizontal: SPACING.m,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.round,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-  },
-  filterChipActive: {
-    backgroundColor: COLORS.primaryMuted,
-    borderColor: COLORS.primary,
-  },
-  filterChipText: {
-    color: COLORS.text.muted,
-    fontFamily: FONTS.bodyMedium,
-    fontSize: 12,
-  },
-  filterChipTextActive: {
-    color: COLORS.primary,
-  },
-  filterDivider: {
-    width: 1,
-    height: 16,
-    backgroundColor: COLORS.borderLight,
-    marginHorizontal: SPACING.xs,
   },
 });
 

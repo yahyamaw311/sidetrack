@@ -1,4 +1,4 @@
-﻿import {  } from 'react-native';
+import { TextStyle } from 'react-native';
 
 export const COLORS = {
   background: '#07070B',
@@ -18,6 +18,11 @@ export const COLORS = {
   teal: '#2DD4A8',
   tealMuted: 'rgba(45, 212, 168, 0.12)',
 
+  /** Rewatch accent — used for every rewatch badge, toggle and stat. */
+  rewatch: '#8B7CF6',
+  rewatchMuted: 'rgba(139, 124, 246, 0.14)',
+  rewatchBorder: 'rgba(139, 124, 246, 0.35)',
+
   coral: '#EF6461',
   coralMuted: 'rgba(239, 100, 97, 0.12)',
   coralSubtle: 'rgba(239, 100, 97, 0.1)',
@@ -36,7 +41,7 @@ export const COLORS = {
   text: {
     primary: '#EDEBE4',
     secondary: '#B8B5AD',
-    muted: '#4F4D46',
+    muted: '#827F76', // ~4.7:1 on background (was #4F4D46, ~2.3:1)
     inverse: '#07070B',
   },
 
@@ -115,6 +120,29 @@ export const FONTS = {
   body: 'Inter_400Regular',
   bodyMedium: 'Inter_500Medium',
   bodySemiBold: 'Inter_600SemiBold',
+};
+
+/**
+ * Typography scale. Spread into a style (`{ ...TYPE.title, color }`) so every
+ * screen uses the same sizes, weights and line heights.
+ */
+export const TYPE = {
+  display: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 30, lineHeight: 36, letterSpacing: -0.5 },
+  title: { fontFamily: 'SpaceGrotesk_700Bold', fontSize: 22, lineHeight: 28, letterSpacing: -0.3 },
+  heading: { fontFamily: 'SpaceGrotesk_600SemiBold', fontSize: 17, lineHeight: 22 },
+  body: { fontFamily: 'Inter_400Regular', fontSize: 15, lineHeight: 22 },
+  bodyStrong: { fontFamily: 'Inter_600SemiBold', fontSize: 15, lineHeight: 22 },
+  label: { fontFamily: 'Inter_500Medium', fontSize: 13, lineHeight: 18 },
+  caption: { fontFamily: 'Inter_400Regular', fontSize: 12, lineHeight: 16 },
+  overline: { fontFamily: 'Inter_600SemiBold', fontSize: 11, lineHeight: 14, letterSpacing: 1.2, textTransform: 'uppercase' },
+} satisfies Record<string, TextStyle>;
+
+/** Motion tokens so springs and fades feel the same everywhere. */
+export const MOTION = {
+  fast: 150,
+  normal: 220,
+  slow: 320,
+  spring: { damping: 22, stiffness: 260, mass: 0.6 },
 };
 
 export const SPACING = {

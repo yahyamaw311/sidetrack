@@ -8,18 +8,27 @@ import {
   LayoutAnimation,
   RefreshControl,
   ScrollView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { COLORS, SPACING } from '../constants/theme';
+import { COLORS } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 
-import { WatchedEpisodeModal } from '../components/WatchedEpisodeModal';
-import { Snackbar, SnackbarConfig } from '../components/Snackbar';
-import { WatchedEpisode, Episode } from '../types';
+import { LogEntrySheet } from '../components/LogEntrySheet';
+import { Snackbar } from '../components/Snackbar';
+import { WatchedEpisode, LogFormData } from '../types';
+import { applyForm, isLaterWatch } from '../services/logEntries';
 
 import { useHistoryData, UnifiedItem, HistoryMediaType, HistorySortBy } from '../hooks/useHistoryData';
+import { Chip, EmptyState, Segmented } from '../components/ui/primitives';
+
+const SORT_OPTIONS: { value: HistorySortBy; label: string; icon: 'calendar-outline' | 'star-outline' | 'text-outline' }[] = [
+  { value: 'date', label: 'Newest', icon: 'calendar-outline' },
+  { value: 'rating', label: 'Top rated', icon: 'star-outline' },
+  { value: 'title', label: 'A–Z', icon: 'text-outline' },
+];
 import { useAppStore } from '../store/appStore';
 import { HistorySkeleton } from '../components/history/HistorySkeletons';
 import {
@@ -46,6 +55,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   onNavigateToExplore
 }) => {
   const {
+    episodes,
     loading,
     refreshing,
     searchQuery,
@@ -68,6 +78,8 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     drillBack,
     fetchAndSetHistoryData,
     deletingIds,
+    snackbar,
+    setSnackbar,
     sortBy,
     setSortBy,
     filterMediaType,
@@ -75,20 +87,15 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     filterGenre,
     setFilterGenre,
     allAvailableGenres,
+    rewatchesOnly,
+    setRewatchesOnly,
+    totalRewatches,
   } = useHistoryData();
 
-  const storeMarkEpisodeWatched = useAppStore(s => s.markEpisodeWatched);
+  const storeUpdateEpisodeLog = useAppStore(s => s.updateEpisodeLog);
 
-  // Edit episode modal state
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [editEpisode, setEditEpisode] = useState<Episode | null>(null);
-  const [editShow, setEditShow] = useState<{ name: string } | null>(null);
-  const [editInitialData, setEditInitialData] = useState<{
-    rating?: number | null; liked?: boolean; review?: string; tags?: string;
-    rewatch?: boolean; noSpoilers?: boolean; watchedDate?: Date;
-  } | null>(null);
+  // Episode log being edited (null = sheet closed)
   const [editWatchedEntry, setEditWatchedEntry] = useState<WatchedEpisode | null>(null);
-  const [snackbar, setSnackbar] = useState<SnackbarConfig | null>(null);
 
   const silentRefreshRef = useRef(fetchAndSetHistoryData);
   silentRefreshRef.current = fetchAndSetHistoryData;
@@ -121,7 +128,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           onSelectMovie={onSelectMovie}
           onRemoveMovie={handleRemoveMovie}
           favoriteMovieIds={favoriteMovieIds}
-          isLoading={deletingIds.has(`movie_${item.data.movieId}_${item.data.watchedDate}`)}
+          isLoading={deletingIds.has(item.data.logId)}
         />
       );
     }
@@ -134,58 +141,42 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   }, [onSelectMovie, handleRemoveMovie, favoriteMovieIds, deletingIds, drillIntoShow]);
 
   const openEpisodeEdit = useCallback((item: WatchedEpisode) => {
-    const ep: Episode = {
-      id: item.episodeId,
-      name: item.episodeName || `Episode ${item.episodeNumber}`,
-      episode_number: item.episodeNumber,
-      season_number: item.seasonNumber,
-      still_path: item.stillPath ?? null,
-      air_date: '',
-      overview: '',
-      vote_average: 0,
-      runtime: item.runtime,
-    };
-    setEditEpisode(ep);
-    setEditShow({ name: item.seriesName || 'Unknown Show' });
-    setEditInitialData({
-      rating: item.rating,
-      liked: item.liked,
-      review: item.review ?? '',
-      tags: item.tags?.join(', ') ?? '',
-      rewatch: item.rewatch,
-      noSpoilers: item.noSpoilers,
-      watchedDate: new Date(item.watchedDate),
-    });
     setEditWatchedEntry(item);
-    setEditModalVisible(true);
   }, []);
 
-  const handleConfirmEpisodeEdit = useCallback(async (data: {
-    rating: number | null; liked: boolean; review: string; tags: string;
-    rewatch: boolean; noSpoilers: boolean; watchedDate: Date;
-  }) => {
-    if (!editWatchedEntry) return;
+  const closeEpisodeEdit = useCallback(() => setEditWatchedEntry(null), []);
 
-    const updated: WatchedEpisode = {
-      ...editWatchedEntry,
-      rating: data.rating,
-      liked: data.liked,
-      review: data.review.trim() || undefined,
-      tags: data.tags.trim() ? data.tags.split(',').map(t => t.trim()).filter(Boolean) : undefined,
-      rewatch: data.rewatch,
-      noSpoilers: data.noSpoilers,
-      watchedDate: data.watchedDate.toISOString(),
-    };
-
-    // Route through the Zustand store for optimistic update + automatic rollback on failure
-    await storeMarkEpisodeWatched(updated);
-    setEditModalVisible(false);
-    setEditEpisode(null);
-    setEditShow(null);
-    setEditInitialData(null);
-    setEditWatchedEntry(null);
+  const handleConfirmEpisodeEdit = useCallback(async (form: LogFormData) => {
+    if (!editWatchedEntry) return false;
+    const updated = applyForm(editWatchedEntry, form);
+    const ok = await storeUpdateEpisodeLog(updated);
+    if (!ok) return false;
+    closeEpisodeEdit();
     setSnackbar({ message: `Updated S${updated.seasonNumber}E${updated.episodeNumber}` });
-  }, [editWatchedEntry, storeMarkEpisodeWatched]);
+    return true;
+  }, [editWatchedEntry, storeUpdateEpisodeLog, closeEpisodeEdit, setSnackbar]);
+
+  const editSheet = (
+    <LogEntrySheet
+      visible={!!editWatchedEntry}
+      mode="edit"
+      entry={editWatchedEntry}
+      subject={editWatchedEntry ? {
+        title: `${editWatchedEntry.seriesName || 'Unknown show'} · S${editWatchedEntry.seasonNumber}E${editWatchedEntry.episodeNumber}`,
+        subtitle: editWatchedEntry.episodeName,
+        imagePath: editWatchedEntry.stillPath ?? null,
+        kind: 'episode',
+      } : null}
+      onClose={closeEpisodeEdit}
+      onSubmit={handleConfirmEpisodeEdit}
+      rewatchLocked={!!editWatchedEntry && isLaterWatch(editWatchedEntry, episodes.filter(e => e.episodeId === editWatchedEntry.episodeId))}
+      onDelete={editWatchedEntry ? () => {
+        const logId = editWatchedEntry.logId;
+        closeEpisodeEdit();
+        handleRemoveEpisode(logId);
+      } : undefined}
+    />
+  );
 
   const renderBreadcrumb = () => {
     if (tvLevel === 'shows' || !selectedShow) return null;
@@ -199,7 +190,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         <View style={tvStyles.breadcrumbContent}>
           <Text style={tvStyles.breadcrumbTitle} numberOfLines={1}>{selectedShow.seriesName}</Text>
           <Text style={tvStyles.breadcrumbSub}>
-            {selectedShowEpisodes.length} episode{selectedShowEpisodes.length !== 1 ? 's' : ''}{showFavoritesOnly ? ' favorited' : ' watched'}
+            {selectedShow.uniqueEpisodeCount} episode{selectedShow.uniqueEpisodeCount !== 1 ? 's' : ''}{showFavoritesOnly ? ' favorited' : ' watched'}{selectedShow.rewatchCount > 0 ? ` · ${selectedShow.rewatchCount} rewatch${selectedShow.rewatchCount !== 1 ? 'es' : ''}` : ''}
           </Text>
         </View>
 
@@ -245,23 +236,16 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 onRemoveEpisode={handleRemoveEpisode}
                 openEpisodeEdit={openEpisodeEdit}
                 favoriteEpisodeIds={favoriteEpisodeIds}
-                isLoading={deletingIds.has(`episode_${item.episodeId}`)}
+                isLoading={deletingIds.has(item.logId)}
               />
             )}
-            keyExtractor={item => `ep_${item.episodeId}_${item.watchedDate}`}
+            keyExtractor={item => item.logId}
             contentContainerStyle={styles.list}
             showsVerticalScrollIndicator={false}
             keyboardDismissMode="on-drag"
           />
         </View>
-        <WatchedEpisodeModal
-          visible={editModalVisible}
-          episode={editEpisode}
-          show={editShow as any}
-          onClose={() => { setEditModalVisible(false); setEditEpisode(null); setEditShow(null); setEditInitialData(null); setEditWatchedEntry(null); }}
-          onConfirm={handleConfirmEpisodeEdit}
-          initialData={editInitialData}
-        />
+        {editSheet}
         <Snackbar config={snackbar} onDismiss={() => setSnackbar(null)} />
       </SafeAreaView>
     );
@@ -299,85 +283,6 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         </View>
 
 
-        {/* Filters and Sorts */}
-        {!searchQuery.trim() && tvLevel === 'shows' && (
-          <View style={styles.filterContainer}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
-              {/* Media Type Filter */}
-              {(['all', 'movie', 'show'] as HistoryMediaType[]).map(type => (
-                <TouchableOpacity
-                  key={type}
-                  style={[styles.filterChip, filterMediaType === type && styles.filterChipActive]}
-                  onPress={() => {
-                    if (filterMediaType !== type) Haptics.selectionAsync();
-                    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                    setFilterMediaType(type);
-                  }}
-                  activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
-                >
-                  <Text style={[styles.filterChipText, filterMediaType === type && styles.filterChipTextActive]}>
-                    {type === 'all' ? 'All' : type === 'movie' ? 'Movies' : 'Shows'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-
-              <View style={styles.filterDivider} />
-
-              {/* Sort By */}
-              {(['date', 'rating', 'title'] as HistorySortBy[]).map(sort => (
-                <TouchableOpacity
-                  key={sort}
-                  style={[styles.filterChip, sortBy === sort && styles.filterChipActive]}
-                  onPress={() => {
-                    if (sortBy !== sort) Haptics.selectionAsync();
-                    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                    setSortBy(sort);
-                  }}
-                  activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
-                >
-                  <Ionicons
-                    name={sort === 'date' ? 'calendar-outline' : sort === 'rating' ? 'star-outline' : 'text-outline'}
-                    size={12}
-                    color={sortBy === sort ? COLORS.primary : COLORS.text.muted}
-                  />
-                  <Text style={[styles.filterChipText, sortBy === sort && styles.filterChipTextActive]}>
-                    {sort.charAt(0).toUpperCase() + sort.slice(1)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            {/* Genre Filter Scroll */}
-            {allAvailableGenres.length > 0 && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.filterScroll, { marginTop: SPACING.s }]}>
-                <TouchableOpacity
-                  style={[styles.filterChip, !filterGenre && styles.filterChipActive]}
-                  onPress={() => {
-                    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                    setFilterGenre(null);
-                  }}
-                  activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
-                >
-                  <Text style={[styles.filterChipText, !filterGenre && styles.filterChipTextActive]}>All Genres</Text>
-                </TouchableOpacity>
-                {allAvailableGenres.map(genre => (
-                  <TouchableOpacity
-                    key={genre}
-                    style={[styles.filterChip, filterGenre === genre && styles.filterChipActive]}
-                    onPress={() => {
-                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                      setFilterGenre(genre);
-                    }}
-                    activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
-                  >
-                    <Text style={[styles.filterChipText, filterGenre === genre && styles.filterChipTextActive]}>{genre}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            )}
-          </View>
-        )}
-
         <View style={styles.searchWrap}>
           <Ionicons name="search" size={16} color={COLORS.text.muted} style={styles.searchIcon} />
           <TextInput
@@ -398,35 +303,105 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           )}
         </View>
 
-        {unifiedItems.length === 0 ? (
-          <View style={styles.centered}>
-            <View style={styles.emptyIconWrap}>
-              <Ionicons name={showFavoritesOnly ? 'star-outline' : query ? 'search-outline' : 'albums-outline'} size={48} color={COLORS.text.muted} />
-            </View>
-            <Text style={styles.emptyTitle}>
-              {showFavoritesOnly ? 'No favorites yet' : query ? 'No results' : 'Nothing logged yet'}
-            </Text>
-            <Text style={styles.emptySubtitle}>
-              {showFavoritesOnly
-                ? 'Favorite movies and episodes will appear here'
-                : query
-                  ? `No movies or shows matching "${searchQuery}"`
-                  : 'Movies and TV shows you watch will appear here'}
-            </Text>
-            {!showFavoritesOnly && !query && onNavigateToExplore && (
-              <TouchableOpacity style={styles.ctaButton} onPress={onNavigateToExplore} activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY_CARD} accessibilityRole="button" accessibilityLabel="Browse Explore" accessibilityHint="Double tap to navigate to Explore">
-                <Ionicons name="compass-outline" size={18} color={COLORS.background} />
-                <Text style={styles.ctaText}>Browse Explore</Text>
-              </TouchableOpacity>
+        {/* Filters: type → sort → genre */}
+        {!searchQuery.trim() && tvLevel === 'shows' && (
+          <View style={styles.filterContainer}>
+            <Segmented
+              style={styles.segmented}
+              value={filterMediaType}
+              onChange={(type: HistoryMediaType) => {
+                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                setFilterMediaType(type);
+              }}
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'movie', label: 'Movies' },
+                { value: 'show', label: 'Shows' },
+              ]}
+            />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
+              {SORT_OPTIONS.map(opt => (
+                <Chip
+                  key={opt.value}
+                  label={opt.label}
+                  icon={opt.icon}
+                  selected={sortBy === opt.value}
+                  accessibilityLabel={`Sort by ${opt.label}`}
+                  onPress={() => {
+                    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                    setSortBy(opt.value);
+                  }}
+                />
+              ))}
+            </ScrollView>
+            {(allAvailableGenres.length > 0 || totalRewatches > 0) && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
+                {totalRewatches > 0 && (
+                  <Chip
+                    label={`Rewatches · ${totalRewatches}`}
+                    icon="repeat"
+                    tone="rewatch"
+                    selected={rewatchesOnly}
+                    accessibilityLabel={rewatchesOnly ? 'Show all logs' : 'Show rewatches only'}
+                    onPress={() => {
+                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                      setRewatchesOnly(!rewatchesOnly);
+                    }}
+                  />
+                )}
+                {allAvailableGenres.length > 0 && (
+                  <Chip
+                    label="All genres"
+                    selected={!filterGenre}
+                    onPress={() => {
+                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                      setFilterGenre(null);
+                    }}
+                  />
+                )}
+                {allAvailableGenres.map(genre => (
+                  <Chip
+                    key={genre}
+                    label={genre}
+                    selected={filterGenre === genre}
+                    onPress={() => {
+                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                      setFilterGenre(filterGenre === genre ? null : genre);
+                    }}
+                  />
+                ))}
+              </ScrollView>
             )}
           </View>
+        )}
+
+        {unifiedItems.length === 0 ? (
+          <EmptyState
+            style={styles.emptyState}
+            icon={showFavoritesOnly ? 'star-outline' : query ? 'search-outline' : 'albums-outline'}
+            title={showFavoritesOnly ? 'No favorites yet' : query ? 'No results' : (filterGenre || filterMediaType !== 'all' || rewatchesOnly) ? (rewatchesOnly && !filterGenre && filterMediaType === 'all' ? 'No rewatches yet' : 'Nothing matches these filters') : 'Nothing logged yet'}
+            message={showFavoritesOnly
+              ? 'Star movies and episodes to collect them here.'
+              : query
+                ? `No movies or shows matching "${searchQuery.trim()}".`
+                : (filterGenre || filterMediaType !== 'all' || rewatchesOnly)
+                  ? (rewatchesOnly && !filterGenre && filterMediaType === 'all'
+                    ? 'Open a movie or episode you have logged and tap Rewatch to count another watch.'
+                    : 'Try another type or genre.')
+                  : 'Movies and episodes you log will appear here, newest first.'}
+            actionLabel={!showFavoritesOnly && !query && !filterGenre && filterMediaType === 'all' && !rewatchesOnly && onNavigateToExplore ? 'Browse Explore' : (filterGenre || filterMediaType !== 'all' || rewatchesOnly) && !query ? 'Clear filters' : undefined}
+            actionIcon={(filterGenre || filterMediaType !== 'all' || rewatchesOnly) ? 'close-circle-outline' : 'compass-outline'}
+            onAction={(filterGenre || filterMediaType !== 'all' || rewatchesOnly)
+              ? () => { setFilterGenre(null); setFilterMediaType('all'); setRewatchesOnly(false); }
+              : onNavigateToExplore}
+          />
         ) : (
           <FlatList
             data={unifiedItems}
             renderItem={renderUnifiedItem}
             keyExtractor={(item) =>
               item.type === 'movie'
-                ? `m_${item.data.movieId}_${item.data.watchedDate}`
+                ? item.data.logId
                 : `s_${item.data.seriesId}`
             }
             contentContainerStyle={styles.list}
@@ -434,6 +409,10 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
             keyboardDismissMode="on-drag"
             onEndReached={hasMore ? loadMore : undefined}
             onEndReachedThreshold={0.5}
+            initialNumToRender={12}
+            maxToRenderPerBatch={10}
+            windowSize={9}
+            removeClippedSubviews={Platform.OS === 'android'}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -445,14 +424,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
           />
         )}
       </View>
-      <WatchedEpisodeModal
-        visible={editModalVisible}
-        episode={editEpisode}
-        show={editShow as any}
-        onClose={() => { setEditModalVisible(false); setEditEpisode(null); setEditShow(null); setEditInitialData(null); setEditWatchedEntry(null); }}
-        onConfirm={handleConfirmEpisodeEdit}
-        initialData={editInitialData}
-      />
+      {editSheet}
       <Snackbar config={snackbar} onDismiss={() => setSnackbar(null)} />
     </SafeAreaView>
   );

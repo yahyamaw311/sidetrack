@@ -2,7 +2,9 @@ import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { LayoutAnimation } from 'react-native';
 import { useAppStore } from '../store/appStore';
 import { tmdbService } from '../services/tmdbService';
-import { WatchedEpisode } from '../types';
+import { WatchedEpisode, WatchedMovie } from '../types';
+import { SnackbarConfig } from '../components/Snackbar';
+import { toTime } from '../services/logEntries';
 
 export type TVDrillLevel = 'shows' | 'episodes';
 export type HistorySortBy = 'date' | 'rating' | 'title';
@@ -12,7 +14,12 @@ export interface ShowGroup {
   seriesId: number;
   seriesName: string;
   posterPath?: string | null;
+  /** Every log for the show (a rewatched episode appears once per log). */
   episodes: WatchedEpisode[];
+  /** Distinct episodes watched at least once. */
+  uniqueEpisodeCount: number;
+  /** Logs explicitly marked as rewatches. */
+  rewatchCount: number;
   seasons: number[];
   latestDate: string;
 }
@@ -27,8 +34,11 @@ export const useHistoryData = () => {
   const episodes = useAppStore(s => s.watchedEpisodes);
   const favoriteMovieIds = useAppStore(s => s.favoriteMovieIds);
   const favoriteEpisodeIds = useAppStore(s => s.favoriteEpisodeIds);
-  const storeRemoveMovie = useAppStore(s => s.removeWatchedMovie);
-  const storeRemoveEpisode = useAppStore(s => s.removeEpisode);
+  const storeRemoveMovieLog = useAppStore(s => s.removeMovieLog);
+  const storeRemoveEpisodeLog = useAppStore(s => s.removeEpisodeLog);
+  const storeRestoreMovieLog = useAppStore(s => s.restoreMovieLog);
+  const storeRestoreEpisodeLog = useAppStore(s => s.restoreEpisodeLog);
+  const [snackbar, setSnackbar] = useState<SnackbarConfig | null>(null);
   const hydrate = useAppStore(s => s.hydrate);
   const hydrated = useAppStore(s => s.hydrated);
   const [isHydrating, setIsHydrating] = useState(false);
@@ -52,6 +62,8 @@ export const useHistoryData = () => {
   const [sortBy, setSortBy] = useState<HistorySortBy>('date');
   const [filterMediaType, setFilterMediaType] = useState<HistoryMediaType>('all');
   const [filterGenre, setFilterGenre] = useState<string | null>(null);
+  /** Show only logs the user explicitly marked as rewatches. */
+  const [rewatchesOnly, setRewatchesOnly] = useState(false);
 
   const isMounted = useRef(true);
   useEffect(() => {
@@ -78,46 +90,52 @@ export const useHistoryData = () => {
   // Alias for backward compat (ProfileScreen uses this)
   const fetchAndSetHistoryData = handleRefresh;
 
-  const handleRemoveMovie = async (movieId: number, watchedDate: string) => {
-    const key = `movie_${movieId}_${watchedDate}`;
-    setDeletingIds(prev => new Set(prev).add(key));
+  /** Run a delete while showing a per-row spinner, keyed by logId. */
+  const withDeleting = async <T,>(logId: string, fn: () => Promise<T>): Promise<T> => {
+    setDeletingIds(prev => new Set(prev).add(logId));
     try {
-      await storeRemoveMovie(movieId, watchedDate);
+      return await fn();
     } finally {
       if (isMounted.current) {
         setDeletingIds(prev => {
           const next = new Set(prev);
-          next.delete(key);
+          next.delete(logId);
           return next;
         });
       }
     }
   };
 
-  const handleRemoveEpisode = async (episodeId: number) => {
-    const epToRemove = episodes.find(e => e.episodeId === episodeId);
-    if (!epToRemove) return;
-    const key = `episode_${episodeId}`;
-    setDeletingIds(prev => new Set(prev).add(key));
-    try {
-      await storeRemoveEpisode(epToRemove.seriesId, episodeId);
-    } finally {
-      if (isMounted.current) {
-        setDeletingIds(prev => {
-          const next = new Set(prev);
-          next.delete(key);
-          return next;
-        });
-      }
-    }
-  };
+  /** Remove one movie log (other rewatch logs of the same movie stay). Undoable. */
+  const handleRemoveMovie = useCallback(async (logId: string) => {
+    const removed: WatchedMovie | null = await withDeleting(logId, () => storeRemoveMovieLog(logId));
+    if (!removed || !isMounted.current) return;
+    setSnackbar({
+      message: `Removed ${removed.rewatch ? 'rewatch of ' : ''}${removed.title}`,
+      type: 'info',
+      duration: 5000,
+      action: { label: 'Undo', onPress: () => { storeRestoreMovieLog(removed); } },
+    });
+  }, [storeRemoveMovieLog, storeRestoreMovieLog]);
+
+  /** Remove one episode log. Undoable. */
+  const handleRemoveEpisode = useCallback(async (logId: string) => {
+    const removed: WatchedEpisode | null = await withDeleting(logId, () => storeRemoveEpisodeLog(logId));
+    if (!removed || !isMounted.current) return;
+    setSnackbar({
+      message: `Removed ${removed.rewatch ? 'rewatch of ' : ''}S${removed.seasonNumber}E${removed.episodeNumber}`,
+      type: 'info',
+      duration: 5000,
+      action: { label: 'Undo', onPress: () => { storeRestoreEpisodeLog(removed); } },
+    });
+  }, [storeRemoveEpisodeLog, storeRestoreEpisodeLog]);
 
   const query = searchQuery.trim().toLowerCase();
 
   // Reset page when filters/search change
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, showFavoritesOnly, filterMediaType, filterGenre, sortBy]);
+  }, [searchQuery, showFavoritesOnly, filterMediaType, filterGenre, sortBy, rewatchesOnly]);
 
   // Group episodes by show
   const showGroups: ShowGroup[] = useMemo(() => {
@@ -130,29 +148,43 @@ export const useHistoryData = () => {
     if (filterGenre) {
       episodesToGroup = episodesToGroup.filter(ep => ep.genres?.includes(filterGenre));
     }
+    if (rewatchesOnly) {
+      episodesToGroup = episodesToGroup.filter(ep => ep.rewatch);
+    }
 
+    const seasonSets: Record<number, Set<number>> = {};
+    const latestTimes: Record<number, number> = {};
     for (const ep of episodesToGroup) {
       if (!grouped[ep.seriesId]) {
+        seasonSets[ep.seriesId] = new Set();
+        latestTimes[ep.seriesId] = toTime(ep.watchedDate);
         grouped[ep.seriesId] = {
           seriesId: ep.seriesId,
           seriesName: ep.seriesName || 'Unknown show',
           posterPath: ep.stillPath,
           episodes: [],
+          uniqueEpisodeCount: 0,
+          rewatchCount: 0,
           seasons: [],
           latestDate: ep.watchedDate,
         };
       }
-      grouped[ep.seriesId].episodes.push(ep);
-      if (!grouped[ep.seriesId].seasons.includes(ep.seasonNumber)) {
-        grouped[ep.seriesId].seasons.push(ep.seasonNumber);
-      }
-      if (new Date(ep.watchedDate) > new Date(grouped[ep.seriesId].latestDate)) {
-        grouped[ep.seriesId].latestDate = ep.watchedDate;
+      const group = grouped[ep.seriesId];
+      group.episodes.push(ep);
+      if (ep.rewatch) group.rewatchCount++;
+      seasonSets[ep.seriesId].add(ep.seasonNumber);
+      const t = toTime(ep.watchedDate);
+      if (t > latestTimes[ep.seriesId]) {
+        latestTimes[ep.seriesId] = t;
+        group.latestDate = ep.watchedDate;
       }
     }
-    return Object.values(grouped)
-      .map(g => ({ ...g, seasons: g.seasons.sort((a, b) => a - b) }));
-  }, [episodes, showFavoritesOnly, favoriteEpisodeIds, filterGenre]);
+    return Object.values(grouped).map(g => ({
+      ...g,
+      uniqueEpisodeCount: new Set(g.episodes.map(e => e.episodeId)).size,
+      seasons: [...seasonSets[g.seriesId]].sort((a, b) => a - b),
+    }));
+  }, [episodes, showFavoritesOnly, favoriteEpisodeIds, filterGenre, rewatchesOnly]);
 
   // Available Genres
   const allAvailableGenres = useMemo(() => {
@@ -172,6 +204,7 @@ export const useHistoryData = () => {
         if (query && !m.title.toLowerCase().includes(query)) continue;
         if (showFavoritesOnly && !favoriteMovieIds.has(m.movieId)) continue;
         if (filterGenre && !m.genres?.includes(filterGenre)) continue;
+        if (rewatchesOnly && !m.rewatch) continue;
         items.push({ type: 'movie', data: m, sortDate: m.watchedDate });
       }
     }
@@ -185,11 +218,12 @@ export const useHistoryData = () => {
       }
     }
 
-    // Apply Sorting
+    // Apply Sorting (dates parsed once, not on every comparison)
+    if (sortBy === 'date') {
+      const times = new Map(items.map(it => [it, toTime(it.sortDate)]));
+      return items.sort((a, b) => times.get(b)! - times.get(a)!);
+    }
     return items.sort((a, b) => {
-      if (sortBy === 'date') {
-        return new Date(b.sortDate).getTime() - new Date(a.sortDate).getTime();
-      }
       if (sortBy === 'rating') {
         const getRating = (item: UnifiedItem) => {
           if (item.type === 'movie') return item.data.rating !== null ? item.data.rating : -1;
@@ -204,7 +238,13 @@ export const useHistoryData = () => {
       }
       return 0;
     });
-  }, [movies, showGroups, query, showFavoritesOnly, favoriteMovieIds, filterMediaType, filterGenre, sortBy]);
+  }, [movies, showGroups, query, showFavoritesOnly, favoriteMovieIds, filterMediaType, filterGenre, sortBy, rewatchesOnly]);
+
+  /** Total explicit rewatch logs (drives the Rewatches chip). */
+  const totalRewatches = useMemo(
+    () => movies.filter(m => m.rewatch).length + episodes.filter(e => e.rewatch).length,
+    [movies, episodes],
+  );
 
   // Paginate items
   const paginatedItems = useMemo(() => {
@@ -226,9 +266,8 @@ export const useHistoryData = () => {
   // All episodes for the selected show, most recently watched first
   const selectedShowEpisodes = useMemo(() => {
     if (!selectedShow) return [];
-    return [...selectedShow.episodes].sort((a, b) =>
-      new Date(b.watchedDate).getTime() - new Date(a.watchedDate).getTime()
-    );
+    // Episodes come from the store already newest-first; keep that order.
+    return selectedShow.episodes;
   }, [selectedShow]);
 
   const drillIntoShow = (seriesId: number) => {
@@ -273,12 +312,17 @@ export const useHistoryData = () => {
     loadHistory,
     fetchAndSetHistoryData,
     deletingIds,
+    snackbar,
+    setSnackbar,
     sortBy,
     setSortBy,
     filterMediaType,
     setFilterMediaType,
     filterGenre,
     setFilterGenre,
+    rewatchesOnly,
+    setRewatchesOnly,
+    totalRewatches,
     allAvailableGenres,
   };
 };
