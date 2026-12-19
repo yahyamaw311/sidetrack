@@ -5,9 +5,12 @@
  * is validated with the same sanitizers storage uses, unknown fields are
  * ignored, and a summary is shown before anything is written.
  */
-import { BackupFile, CurrentlyWatchingItem, FavoriteMovie, QueuedItem } from '../types';
+import { BackupFile } from '../types';
 import { SCHEMA_VERSION } from './StorageProvider';
-import { entriesFromStored, indexByLogId, sanitizeEpisode, sanitizeMovie, sortByDateDesc } from './logEntries';
+import {
+  entriesFromStored, indexByLogId, indexWatchlist, sanitizeEpisode, sanitizeFavoriteMovie, sanitizeMovie,
+  sanitizeQueued, sanitizeWatching, sortByDateDesc, toTime,
+} from './logEntries';
 
 export type BackupData = BackupFile['data'];
 
@@ -27,13 +30,6 @@ export type ParseResult =
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-
-const validQueued = (v: any): v is QueuedItem =>
-  isObj(v) && typeof v.itemId === 'number' && (v.itemType === 'tv' || v.itemType === 'movie') && typeof v.name === 'string';
-const validFavorite = (v: any): v is FavoriteMovie =>
-  isObj(v) && typeof v.movieId === 'number' && typeof v.title === 'string';
-const validWatching = (v: any): v is CurrentlyWatchingItem =>
-  isObj(v) && typeof v.seriesId === 'number' && typeof v.name === 'string';
 
 /** Compact JSON (no indentation keeps share-sheet payloads small). */
 export const serializeBackup = (backup: BackupFile): string => JSON.stringify(backup);
@@ -80,10 +76,10 @@ export const parseBackup = (text: string): ParseResult => {
   const data: BackupData = {
     watchedMovies: entriesFromStored(rawMovies, sanitizeMovie),
     watchedEpisodes: entriesFromStored(rawEpisodes, sanitizeEpisode),
-    watchlist: rawWatchlist.filter(validQueued),
-    favoriteMovies: rawFavMovies.filter(validFavorite),
+    watchlist: entriesFromStored(rawWatchlist, sanitizeQueued),
+    favoriteMovies: entriesFromStored(rawFavMovies, sanitizeFavoriteMovie),
     favoriteEpisodeIds: rawFavEpisodes.filter((n): n is number => typeof n === 'number' && Number.isFinite(n)),
-    currentlyWatching: rawWatching.filter(validWatching),
+    currentlyWatching: entriesFromStored(rawWatching, sanitizeWatching),
   };
   const kept = data.watchedMovies.length + data.watchedEpisodes.length + data.watchlist.length
     + data.favoriteMovies.length + data.favoriteEpisodeIds.length + data.currentlyWatching.length;
@@ -110,20 +106,19 @@ export const mergeBackupData = (current: BackupData, incoming: BackupData): Back
     for (const it of items) map.set(key(it), it);
     return map;
   };
-  const watchlist = byKey([...incoming.watchlist, ...current.watchlist], i => `${i.itemId}_${i.itemType}`);
   const favMovies = byKey([...incoming.favoriteMovies, ...current.favoriteMovies], f => String(f.movieId));
   const watching = byKey(
     [...current.currentlyWatching, ...incoming.currentlyWatching]
-      .sort((a, b) => Date.parse(a.lastUpdated || '') - Date.parse(b.lastUpdated || '')),
+      .sort((a, b) => toTime(a.lastUpdated) - toTime(b.lastUpdated)),
     w => String(w.seriesId),
   );
   return {
     // Current wins on logId collisions so local edits are never overwritten.
     watchedMovies: sortByDateDesc(Object.values({ ...indexByLogId(incoming.watchedMovies), ...indexByLogId(current.watchedMovies) })),
     watchedEpisodes: sortByDateDesc(Object.values({ ...indexByLogId(incoming.watchedEpisodes), ...indexByLogId(current.watchedEpisodes) })),
-    watchlist: [...watchlist.values()],
+    watchlist: Object.values(indexWatchlist([...incoming.watchlist, ...current.watchlist])),
     favoriteMovies: [...favMovies.values()],
     favoriteEpisodeIds: [...new Set([...current.favoriteEpisodeIds, ...incoming.favoriteEpisodeIds])],
-    currentlyWatching: [...watching.values()].sort((a, b) => Date.parse(b.lastUpdated || '') - Date.parse(a.lastUpdated || '')),
+    currentlyWatching: [...watching.values()].sort((a, b) => toTime(b.lastUpdated) - toTime(a.lastUpdated)),
   };
 };

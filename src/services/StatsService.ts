@@ -77,7 +77,9 @@ const getMonthName = (key: string): string => {
 };
 
 const getDateKey = (dateStr: string): string => {
-    return new Date(dateStr).toISOString().split('T')[0];
+    // The user's own calendar day: a UTC day would move late-evening logs to tomorrow.
+    const d = new Date(dateStr);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
 const getDecade = (year: number): string => {

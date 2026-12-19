@@ -100,10 +100,10 @@ const ErrorToast: React.FC<{ notif: ErrorNotification; onDismiss: (id: number) =
   const iconColor = notif.type === 'storage' ? COLORS.coral : COLORS.imdb;
 
   return (
-    <Animated.View style={[styles.toast, { transform: [{ translateY: slideAnim }], opacity: opacityAnim }]}>
+    <Animated.View accessibilityRole="alert" style={[styles.toast, { transform: [{ translateY: slideAnim }], opacity: opacityAnim }]}>
       <Ionicons name={icon as any} size={16} color={iconColor} />
       <Text style={styles.toastText} numberOfLines={2}>{notif.message}</Text>
-      <TouchableOpacity onPress={() => onDismiss(notif.id)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+      <TouchableOpacity onPress={() => onDismiss(notif.id)} hitSlop={{ top: 15, bottom: 15, left: 15, right: 15 }} accessibilityRole="button" accessibilityLabel="Dismiss">
         <Ionicons name="close" size={14} color={COLORS.text.muted} />
       </TouchableOpacity>
     </Animated.View>

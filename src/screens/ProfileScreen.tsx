@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   RefreshControl, useWindowDimensions
@@ -9,7 +9,8 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { COLORS, FONTS, SPACING, BORDER_RADIUS, SHADOWS, TYPE } from '../constants/theme';
 import { CONFIG } from '../constants/config';
-import { useAppStore } from '../store/appStore';
+import { builtInTmdbKey, useAppStore } from '../store/appStore';
+import { ApiKeyModal } from '../components/ApiKeyModal';
 import { LegalModal } from '../components/LegalModal';
 import { WrappedEntryCard } from '../components/wrapped/WrappedEntryCard';
 import { ImportBackupSheet } from '../components/ImportBackupSheet';
@@ -21,18 +22,29 @@ import { StorageProvider } from '../services/StorageProvider';
 import { computeFromData } from '../services/StatsService';
 import { allTimePersona } from '../services/WrappedService';
 import { tmdbService } from '../services/tmdbService';
+import { HistoryPreset } from '../hooks/useHistoryData';
+import { useScrollToTop } from '../hooks/useScrollToTop';
 
 interface ProfileScreenProps {
   onOpenWrapped: () => void;
+  onOpenLog: (preset: HistoryPreset) => void;
+  onOpenWatchlist: () => void;
 }
 
 // ── Quick Stat Pill ──
-const StatPill: React.FC<{ icon: string; label: string; value: string; color: string; grow?: boolean }> = ({ icon, label, value, color, grow }) => {
+const StatPill: React.FC<{ icon: string; label: string; value: string; color: string; onPress?: () => void }> = ({ icon, label, value, color, onPress }) => {
   const { width } = useWindowDimensions();
   const pillWidth = (width - SPACING.m * 2 - SPACING.s) / 2 - 1;
 
   return (
-    <View style={[statStyles.pill, { width: pillWidth }, grow && { width: undefined, flex: 1 }]} accessibilityRole="text" accessibilityLabel={`${value} ${label}`}>
+    <TouchableOpacity
+      style={[statStyles.pill, { width: pillWidth }]}
+      onPress={onPress}
+      disabled={!onPress}
+      activeOpacity={CONFIG.LAYOUT.ACTIVE_OPACITY}
+      accessibilityRole={onPress ? 'button' : 'text'}
+      accessibilityLabel={`${value} ${label}`}
+    >
       <View style={[statStyles.pillIcon, { backgroundColor: color + '1A' }]}>
         <Ionicons name={icon as any} size={16} color={color} />
       </View>
@@ -40,7 +52,8 @@ const StatPill: React.FC<{ icon: string; label: string; value: string; color: st
         <Text style={statStyles.pillValue}>{value}</Text>
         <Text style={statStyles.pillLabel}>{label}</Text>
       </View>
-    </View>
+      {onPress && <Ionicons name="chevron-forward" size={14} color={COLORS.text.muted} />}
+    </TouchableOpacity>
   );
 };
 
@@ -61,14 +74,18 @@ const MenuRow: React.FC<{ icon: string; label: string; sublabel?: string; color?
 );
 
 // ── Main Screen ──
-export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) => {
+export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped, onOpenLog, onOpenWatchlist }) => {
+  const scrollRef = useRef<ScrollView>(null);
+  useScrollToTop('You', scrollRef);
   const [refreshing, setRefreshing] = useState(false);
   const [showLegal, setShowLegal] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showApiKey, setShowApiKey] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [actionSheet, setActionSheet] = useState<ActionSheetConfig | null>(null);
   const [snackbar, setSnackbar] = useState<SnackbarConfig | null>(null);
   const importBackup = useAppStore(s => s.importBackup);
+  const usesOwnKey = useAppStore(s => s.tmdbApiKey !== builtInTmdbKey);
 
   // Store slices
   const watchedMovies = useAppStore(s => s.watchedMovies);
@@ -205,10 +222,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
     <View style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>You</Text>
+          <Text style={styles.headerTitle} accessibilityRole="header">You</Text>
         </View>
 
         <ScrollView
+          ref={scrollRef}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
           refreshControl={
@@ -216,14 +234,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
           }
         >
           {/* Wrapped — the year in review, front and centre */}
-          <WrappedEntryCard onPress={onOpenWrapped} />
+          <View style={styles.wrappedCard}><WrappedEntryCard onPress={onOpenWrapped} /></View>
 
           {/* Personality Badge — Hero card */}
           {loadError && (
             <View style={styles.loadingStats}>
               <Ionicons name="alert-circle-outline" size={32} color={COLORS.text.muted} />
               <Text style={{ color: COLORS.text.muted, fontFamily: FONTS.body, marginTop: SPACING.s }}>Couldn't load stats</Text>
-              <TouchableOpacity onPress={handleRefresh} style={{ marginTop: SPACING.s }}>
+              <TouchableOpacity onPress={handleRefresh} style={{ marginTop: SPACING.s, paddingHorizontal: SPACING.m, minHeight: 44, justifyContent: 'center' }} accessibilityRole="button">
                 <Text style={{ color: COLORS.primary, fontFamily: FONTS.bodySemiBold }}>Retry</Text>
               </TouchableOpacity>
             </View>
@@ -266,12 +284,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
 
           {/* Quick Stats Grid */}
           <View style={styles.statsGrid}>
-            <StatPill icon="film-outline" label="Movies" value={movieCount.toString()} color={COLORS.primary} />
-            <StatPill icon="tv-outline" label="Episodes" value={episodeCount.toString()} color={COLORS.accent} />
+            <StatPill icon="film-outline" label={movieCount === 1 ? 'Movie' : 'Movies'} value={movieCount.toString()} color={COLORS.primary} onPress={() => onOpenLog({ media: 'movie' })} />
+            <StatPill icon="tv-outline" label={episodeCount === 1 ? 'Episode' : 'Episodes'} value={episodeCount.toString()} color={COLORS.accent} onPress={() => onOpenLog({ media: 'show' })} />
             <StatPill icon="time-outline" label="Watched" value={formatTime(hoursWatched)} color={COLORS.teal} />
-            <StatPill icon="repeat" label="Rewatches" value={rewatchCount.toString()} color={COLORS.rewatch} />
-            <StatPill icon="heart-outline" label="Favorites" value={favCount.toString()} color={COLORS.favorite} />
-            <StatPill icon="bookmark-outline" label="Watchlist" value={watchlistCount.toString()} color={COLORS.primaryLight} />
+            <StatPill icon="repeat" label={rewatchCount === 1 ? 'Rewatch' : 'Rewatches'} value={rewatchCount.toString()} color={COLORS.rewatch} onPress={() => onOpenLog({ rewatches: true })} />
+            <StatPill icon="heart-outline" label={favCount === 1 ? 'Favorite' : 'Favorites'} value={favCount.toString()} color={COLORS.favorite} onPress={() => onOpenLog({ favorites: true })} />
+            <StatPill icon="bookmark-outline" label="Watchlist" value={watchlistCount.toString()} color={COLORS.primaryLight} onPress={onOpenWatchlist} />
           </View>
 
 
@@ -316,6 +334,14 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
               />
               <View style={menuStyles.divider} />
               <MenuRow
+                icon="key-outline"
+                label="TMDB key"
+                sublabel={usesOwnKey ? 'Using your own key' : 'Using the built-in key'}
+                color={COLORS.primary}
+                onPress={() => setShowApiKey(true)}
+              />
+              <View style={menuStyles.divider} />
+              <MenuRow
                 icon="trash-outline"
                 label="Clear cache"
                 sublabel="Remove cached API data"
@@ -338,6 +364,15 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onOpenWrapped }) =
         </ScrollView>
       </SafeAreaView>
 
+      <ApiKeyModal
+        editing={{
+          visible: showApiKey,
+          onClose: (saved) => {
+            setShowApiKey(false);
+            if (saved) setSnackbar({ message: 'TMDB key updated' });
+          },
+        }}
+      />
       <LegalModal visible={showLegal} onClose={() => setShowLegal(false)} />
       <ImportBackupSheet visible={showImport} onClose={() => setShowImport(false)} onImport={handleImport} />
       <ActionSheet config={actionSheet} onClose={() => setActionSheet(null)} />
@@ -370,6 +405,9 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: SPACING.m,
     paddingTop: SPACING.s,
+  },
+  wrappedCard: {
+    marginBottom: SPACING.m,
   },
   loadingStats: {
     alignItems: 'center',

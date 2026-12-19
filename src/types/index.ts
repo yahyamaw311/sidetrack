@@ -28,6 +28,7 @@ export interface TVShowDetail {
   overview: string;
   first_air_date: string;
   last_air_date?: string;
+  last_episode_to_air?: { season_number: number; episode_number: number } | null;
   vote_average: number;
   number_of_seasons: number;
   seasons: SeasonSummary[];
@@ -80,6 +81,7 @@ export interface Episode {
   overview: string;
   still_path: string | null;
   vote_average: number;
+  vote_count?: number;
   season_number: number;
   runtime?: number;
 }
@@ -94,7 +96,6 @@ export interface CreditPerson {
 }
 
 export interface EpisodeDetailData extends Episode {
-  vote_count?: number;
   crew?: CreditPerson[];
   guest_stars?: CreditPerson[];
   credits?: {
@@ -210,3 +211,8 @@ export interface FavoriteMovie {
   addedDate: string;
 }
 
+/** Choices remembered between launches. Not part of backups. */
+export interface Preferences {
+  watchlistSort: 'newest' | 'oldest' | 'title';
+  logSort: 'date' | 'rating' | 'title';
+}

@@ -14,19 +14,21 @@
  *    falling back to an empty default, so data is never silently destroyed.
  *  - Diary entries (movies / episodes) are keyed by `logId`; the schema is
  *    versioned and migrated on boot (v1 keyed episodes by episodeId, which
- *    made rewatches impossible).
+ *    made rewatches impossible; v2 could still hold watchlist items under the
+ *    keys and field names of older versions, which made them undeletable).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  WatchedEpisode, QueuedItem, WatchedMovie, FavoriteMovie, CurrentlyWatchingItem, SearchResult, BackupFile,
+  WatchedEpisode, QueuedItem, WatchedMovie, FavoriteMovie, CurrentlyWatchingItem, SearchResult, BackupFile, Preferences,
 } from '../types';
 import { storageMutex } from './Mutex';
 import { notifyErrorGlobal } from '../contexts/ErrorNotifier';
 import {
-  entriesFromStored, indexByLogId, sanitizeEpisode, sanitizeMovie, sortByDateDesc,
+  entriesFromStored, indexByLogId, indexWatchlist, sanitizeEpisode, sanitizeFavoriteMovie, sanitizeMovie,
+  sanitizeQueued, sanitizeWatching, sortByDateDesc, toTime, watchlistKey,
 } from './logEntries';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const STORAGE_KEYS = {
   SCHEMA_VERSION: '@sidetrack_schema_version',
@@ -39,6 +41,7 @@ export const STORAGE_KEYS = {
   SEARCH_HISTORY: '@sidetrack_search_history',
   CONSENT_GIVEN: '@sidetrack_consent_given',
   TMDB_API_KEY: '@sidetrack_tmdb_api_key',
+  PREFERENCES: '@sidetrack_preferences',
   ONBOARDING_COMPLETE: '@sidetrack_onboarding_complete',
   TRENDING_TV: '@cache_trending_tv',
   TRENDING_MOVIE: '@cache_trending_movie',
@@ -93,6 +96,9 @@ interface CollectionSpec<T> {
 const load = async <T>(spec: CollectionSpec<T>): Promise<T> => {
   if (memory.has(spec.key)) return memory.get(spec.key) as T;
   const stored = await readJson<unknown>(spec.key, spec.fallback());
+  // Another caller may have loaded (and even changed) this collection while we
+  // were reading: its copy is newer, so never overwrite it with ours.
+  if (memory.has(spec.key)) return memory.get(spec.key) as T;
   const value = spec.normalize ? spec.normalize(stored) : (stored as T);
   memory.set(spec.key, value);
   return value;
@@ -122,16 +128,34 @@ const FAVORITE_EPISODES: CollectionSpec<Record<string, boolean>> = {
   key: STORAGE_KEYS.FAVORITES, fallback: () => ({}), normalize: s => (isPlainObject(s) ? s as Record<string, boolean> : {}),
 };
 const FAVORITE_MOVIES: CollectionSpec<Record<string, FavoriteMovie>> = {
-  key: STORAGE_KEYS.FAVORITE_MOVIES, fallback: () => ({}), normalize: s => (isPlainObject(s) ? s as Record<string, FavoriteMovie> : {}),
+  key: STORAGE_KEYS.FAVORITE_MOVIES, fallback: () => ({}),
+  normalize: s => Object.fromEntries(entriesFromStored(s, sanitizeFavoriteMovie).map(f => [f.movieId, f])),
 };
 const WATCHLIST: CollectionSpec<WatchlistMap> = {
-  key: STORAGE_KEYS.WATCHLIST, fallback: () => ({}), normalize: s => (isPlainObject(s) ? s as WatchlistMap : {}),
+  key: STORAGE_KEYS.WATCHLIST, fallback: () => ({}),
+  // Always re-key from the item itself: older versions used `603` and `movie_603`
+  // as keys, so trusting the stored key would make those items undeletable.
+  normalize: s => indexWatchlist(entriesFromStored(s, sanitizeQueued)),
 };
 const CURRENTLY_WATCHING: CollectionSpec<CurrentlyWatchingItem[]> = {
-  key: STORAGE_KEYS.CURRENTLY_WATCHING, fallback: () => [], normalize: s => (Array.isArray(s) ? s : []),
+  key: STORAGE_KEYS.CURRENTLY_WATCHING, fallback: () => [], normalize: s => entriesFromStored(s, sanitizeWatching),
 };
 const SEARCH_HISTORY: CollectionSpec<SearchResult[]> = {
   key: STORAGE_KEYS.SEARCH_HISTORY, fallback: () => [], normalize: s => (Array.isArray(s) ? s : []),
+};
+
+export const DEFAULT_PREFERENCES: Preferences = { watchlistSort: 'newest', logSort: 'date' };
+const oneOf = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
+  (allowed.includes(value as T) ? value as T : fallback);
+const PREFERENCES: CollectionSpec<Preferences> = {
+  key: STORAGE_KEYS.PREFERENCES, fallback: () => DEFAULT_PREFERENCES,
+  normalize: s => {
+    const stored = isPlainObject(s) ? s : {};
+    return {
+      watchlistSort: oneOf(stored.watchlistSort, ['newest', 'oldest', 'title'], DEFAULT_PREFERENCES.watchlistSort),
+      logSort: oneOf(stored.logSort, ['date', 'rating', 'title'], DEFAULT_PREFERENCES.logSort),
+    };
+  },
 };
 
 const without = <V>(map: Record<string, V>, key: string): Record<string, V> => {
@@ -140,8 +164,6 @@ const without = <V>(map: Record<string, V>, key: string): Record<string, V> => {
   delete next[key];
   return next;
 };
-
-const watchlistKey = (itemId: number, itemType: 'tv' | 'movie') => `${itemId}_${itemType}`;
 
 // ── Public API ─────────────────────────────────────────────────────────────
 
@@ -154,15 +176,16 @@ export const StorageProvider = {
     const current = Number(await AsyncStorage.getItem(STORAGE_KEYS.SCHEMA_VERSION)) || 1;
     if (current >= SCHEMA_VERSION) return;
     await storageMutex.runExclusive(async () => {
-      memory.delete(MOVIES.key);
-      memory.delete(EPISODES.key);
-      const movies = await load(MOVIES);
-      const episodes = await load(EPISODES);
-      await writeJson(MOVIES.key, movies);
-      await writeJson(EPISODES.key, episodes);
+      for (const spec of [MOVIES, EPISODES, WATCHLIST] as CollectionSpec<unknown>[]) {
+        memory.delete(spec.key);
+        await writeJson(spec.key, await load(spec));
+      }
       await AsyncStorage.setItem(STORAGE_KEYS.SCHEMA_VERSION, String(SCHEMA_VERSION));
     });
   },
+
+  /** Resolves once every write queued so far has settled. */
+  whenIdle: (): Promise<void> => storageMutex.runExclusive(async () => {}),
 
   // ── Movie diary ──
 
@@ -192,6 +215,15 @@ export const StorageProvider = {
 
   deleteEpisodeLog: async (logId: string): Promise<void> => {
     await mutate(EPISODES, map => without(map, logId));
+  },
+
+  /** Save many logs in a single write: all of them land, or none. */
+  saveEpisodeLogs: async (entries: WatchedEpisode[]): Promise<void> => {
+    await mutate(EPISODES, map => ({ ...map, ...indexByLogId(entries) }));
+  },
+
+  deleteEpisodeLogs: async (logIds: string[]): Promise<void> => {
+    await mutate(EPISODES, map => logIds.reduce(without, map));
   },
 
   /** True when every regular-season episode of a show has at least one log. */
@@ -239,7 +271,7 @@ export const StorageProvider = {
   },
 
   getWatchlist: async (): Promise<QueuedItem[]> =>
-    Object.values(await load(WATCHLIST)).sort((a, b) => Date.parse(b.addedDate) - Date.parse(a.addedDate)),
+    Object.values(await load(WATCHLIST)).sort((a, b) => toTime(b.addedDate) - toTime(a.addedDate)),
 
   // ── Currently watching ──
 
@@ -273,6 +305,21 @@ export const StorageProvider = {
     await mutate(SEARCH_HISTORY, () => []);
   },
 
+  // ── Preferences ──
+
+  /** Never throws: losing a sort order must not stop the app from opening. */
+  getPreferences: async (): Promise<Preferences> => {
+    try {
+      return await load(PREFERENCES);
+    } catch {
+      return DEFAULT_PREFERENCES;
+    }
+  },
+
+  savePreferences: async (changes: Partial<Preferences>): Promise<void> => {
+    await mutate(PREFERENCES, current => ({ ...current, ...changes }));
+  },
+
   // ── Consent & API key ──
 
   hasGivenConsent: async (): Promise<boolean | null> => {
@@ -296,8 +343,9 @@ export const StorageProvider = {
     }
   },
 
-  setTmdbApiKey: async (key: string): Promise<void> => {
-    await AsyncStorage.setItem(STORAGE_KEYS.TMDB_API_KEY, key);
+  setTmdbApiKey: async (key: string | null): Promise<void> => {
+    if (key) await AsyncStorage.setItem(STORAGE_KEYS.TMDB_API_KEY, key);
+    else await AsyncStorage.removeItem(STORAGE_KEYS.TMDB_API_KEY);
   },
 
   // ── Onboarding ──
@@ -370,7 +418,7 @@ export const StorageProvider = {
       const next: Array<[string, unknown]> = [
         [MOVIES.key, indexByLogId(data.watchedMovies)],
         [EPISODES.key, indexByLogId(data.watchedEpisodes)],
-        [WATCHLIST.key, Object.fromEntries(data.watchlist.map(i => [watchlistKey(i.itemId, i.itemType), i]))],
+        [WATCHLIST.key, indexWatchlist(data.watchlist)],
         [FAVORITE_MOVIES.key, Object.fromEntries(data.favoriteMovies.map(f => [f.movieId, f]))],
         [FAVORITE_EPISODES.key, Object.fromEntries(data.favoriteEpisodeIds.map(id => [id, true]))],
         [CURRENTLY_WATCHING.key, data.currentlyWatching],

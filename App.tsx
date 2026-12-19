@@ -22,6 +22,7 @@ import { ApiKeyModal } from './src/components/ApiKeyModal';
 import { NetworkProvider } from './src/contexts/NetworkContext';
 import { ErrorNotifierProvider } from './src/contexts/ErrorNotifier';
 import { useAppStore } from './src/store/appStore';
+import { tmdbService } from './src/services/tmdbService';
 import { COLORS, FONTS, SPACING, BORDER_RADIUS, TYPE } from './src/constants/theme';
 
 // Keep the splash screen visible while we load fonts and user data
@@ -34,9 +35,22 @@ const queryClient = new QueryClient({
       staleTime: 5 * 60 * 1000, // 5 minutes
       gcTime: 10 * 60 * 1000, // 10 minutes
       refetchOnWindowFocus: false,
+      // Our queries fall back to saved copies themselves, so they must also run offline.
+      networkMode: 'always',
     },
   },
 });
+
+/** Reload what is on screen once the connection is back, or a new API key is saved. */
+const useRefetchWhenReachable = () => {
+  useEffect(() => useAppStore.subscribe((state, prev) => {
+    const backOnline = prev.isOffline && !state.isOffline;
+    const keyChanged = prev.hydrated && prev.tmdbApiKey !== state.tmdbApiKey;
+    if (!backOnline && !keyChanged) return;
+    tmdbService.clearCache();
+    queryClient.invalidateQueries();
+  }), []);
+};
 
 /** Shown instead of a blank screen when local storage can't be read on boot. */
 const BootError: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => (
@@ -68,9 +82,11 @@ export default function App() {
 
   const hydrated = useAppStore(s => s.hydrated);
   const bootError = useAppStore(s => s.bootError);
+  const consentGiven = useAppStore(s => s.consentGiven);
   const boot = useAppStore(s => s.boot);
 
   useEffect(() => { boot(); }, [boot]);
+  useRefetchWhenReachable();
 
   // Fonts failing to load must not brick the app: fall back to system fonts.
   const fontsReady = fontsLoaded || !!fontError;
@@ -93,7 +109,8 @@ export default function App() {
                 <BootError message={bootError} onRetry={boot} />
               ) : (
                 <ErrorBoundary>
-                  <MainNavigation />
+                  {/* Screens load data as soon as they mount: wait for consent. */}
+                  {consentGiven !== null && <MainNavigation />}
                   <GDPRConsentModal />
                   <ApiKeyModal />
                 </ErrorBoundary>

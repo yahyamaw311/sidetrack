@@ -21,6 +21,7 @@ import { SwipeableStars } from './SwipeableStars';
 import { DatePickerModal } from './DatePicker';
 import { FadeImage } from './FadeImage';
 import { SwipeDismissSheet } from './SwipeDismissSheet';
+import { formatFullDate } from '../utils/format';
 
 export interface LogSubject {
   title: string;
@@ -160,9 +161,6 @@ export const LogEntrySheet: React.FC<LogEntrySheetProps> = ({
     }
   };
 
-  const formatDate = (date: Date) =>
-    date.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric' });
-
   const nextWatchNumber = watchCount + 1;
 
   return (
@@ -172,7 +170,7 @@ export const LogEntrySheet: React.FC<LogEntrySheetProps> = ({
           <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             {/* Header */}
             <View style={styles.header}>
-              <TouchableOpacity onPress={() => close(true)} style={styles.headerSide} accessibilityRole="button" accessibilityLabel="Cancel" accessibilityHint="Closes without saving and discards what you typed">
+              <TouchableOpacity onPress={() => close(true)} style={styles.headerSide} hitSlop={{ top: 12, bottom: 12, left: 12 }} accessibilityRole="button" accessibilityLabel="Cancel" accessibilityHint="Closes without saving and discards what you typed">
                 <Text style={styles.cancelText}>Cancel</Text>
               </TouchableOpacity>
               <Text style={styles.headerTitle} accessibilityRole="header">{TITLES[mode]}</Text>
@@ -181,6 +179,7 @@ export const LogEntrySheet: React.FC<LogEntrySheetProps> = ({
                   onPress={handleSave}
                   disabled={submitting}
                   style={[styles.saveButton, mode === 'rewatch' && styles.saveButtonRewatch, submitting && styles.disabled]}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                   accessibilityRole="button"
                   accessibilityLabel={mode === 'rewatch' ? 'Save rewatch' : 'Save'}
                   accessibilityState={{ disabled: submitting, busy: submitting }}
@@ -245,12 +244,12 @@ export const LogEntrySheet: React.FC<LogEntrySheetProps> = ({
                 onPress={() => setDatePickerVisible(true)}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel={`Watched on ${formatDate(form.watchedDate)}`}
+                accessibilityLabel={`Watched on ${formatFullDate(form.watchedDate, true)}`}
                 accessibilityHint="Double tap to change the date"
               >
                 <Ionicons name="calendar-outline" size={18} color={COLORS.text.secondary} />
                 <Text style={styles.rowLabel}>Watched on</Text>
-                <Text style={styles.rowValue}>{formatDate(form.watchedDate)}</Text>
+                <Text style={styles.rowValue}>{formatFullDate(form.watchedDate, true)}</Text>
                 <Ionicons name="chevron-forward" size={16} color={COLORS.text.muted} />
               </TouchableOpacity>
 

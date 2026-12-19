@@ -1,8 +1,10 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Animated, View, StyleSheet, ImageProps, ImageSourcePropType } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { COLORS } from '../constants/theme';
 import { SkeletonBox } from './SkeletonBox';
 
-interface FadeImageProps extends Omit<ImageProps, 'onLoad'> {
+interface FadeImageProps extends Omit<ImageProps, 'onLoad' | 'onError'> {
   // If true, shows a SkeletonBox while loading
   showSkeleton?: boolean;
 }
@@ -17,12 +19,14 @@ const getSourceKey = (source: ImageSourcePropType | undefined): string | number 
 
 export const FadeImage = React.memo<FadeImageProps>(({ style, showSkeleton = true, source, ...props }) => {
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const anim = useRef(new Animated.Value(0)).current;
   const sourceKey = useMemo(() => getSourceKey(source), [source]);
 
   // Reset state only when the actual URI changes, not on object reference changes
   useEffect(() => {
     setLoaded(false);
+    setFailed(false);
     anim.setValue(0);
     return () => anim.stopAnimation();
   }, [sourceKey, anim]);
@@ -36,6 +40,9 @@ export const FadeImage = React.memo<FadeImageProps>(({ style, showSkeleton = tru
     }).start();
   };
 
+  // No path at all, or the download failed: show a placeholder, not an endless skeleton.
+  const missing = failed || !sourceKey;
+
   // Derive both opacity and a subtle scale from a single animated value
   const scale = anim.interpolate({
     inputRange: [0, 1],
@@ -44,17 +51,28 @@ export const FadeImage = React.memo<FadeImageProps>(({ style, showSkeleton = tru
 
   return (
     <View style={[style, { overflow: 'hidden' }]}>
-      {showSkeleton && !loaded && (
+      {missing ? (
+        <View style={[StyleSheet.absoluteFill, styles.placeholder]}>
+          <Ionicons name="image-outline" size={20} color={COLORS.text.muted} />
+        </View>
+      ) : showSkeleton && !loaded && (
         <View style={StyleSheet.absoluteFill}>
           <SkeletonBox style={StyleSheet.absoluteFill} />
         </View>
       )}
-      <Animated.Image
-        {...props}
-        source={source}
-        style={[style, { opacity: anim, transform: [{ scale }] }, StyleSheet.absoluteFill]}
-        onLoad={onLoad}
-      />
+      {!missing && (
+        <Animated.Image
+          {...props}
+          source={source}
+          style={[style, { opacity: anim, transform: [{ scale }] }, StyleSheet.absoluteFill]}
+          onLoad={onLoad}
+          onError={() => setFailed(true)}
+        />
+      )}
     </View>
   );
+});
+
+const styles = StyleSheet.create({
+  placeholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.card },
 });

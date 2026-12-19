@@ -30,8 +30,8 @@ export const styles = StyleSheet.create({
     color: COLORS.primary,
   },
   searchToggle: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: BORDER_RADIUS.round,
     backgroundColor: COLORS.card,
     justifyContent: 'center',
@@ -61,11 +61,6 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  recentSearches: {
-    flex: 1,
-    paddingHorizontal: SPACING.m,
-    paddingTop: SPACING.s,
-  },
   recentHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -87,9 +82,20 @@ export const styles = StyleSheet.create({
   recentRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: SPACING.s,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: COLORS.borderLight,
+  },
+  recentMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: SPACING.s,
+  },
+  recentRemove: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   recentPoster: {
     width: 36,
@@ -97,10 +103,6 @@ export const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.xs,
     marginRight: SPACING.s,
     backgroundColor: COLORS.surface,
-  },
-  recentPosterPlaceholder: {
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   recentInfo: {
     flex: 1,
@@ -149,20 +151,38 @@ export const styles = StyleSheet.create({
     fontFamily: FONTS.body,
     fontSize: 13,
   },
-  searchRatingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.s,
-  },
   searchRatingText: {
     color: COLORS.text.secondary,
     fontFamily: FONTS.mono,
     fontSize: 12,
   },
+  emptyTitle: {
+    ...TYPE.heading,
+    color: COLORS.text.primary,
+    textAlign: 'center',
+  },
   emptyText: {
     color: COLORS.text.muted,
     fontFamily: FONTS.body,
     fontSize: 14,
+    textAlign: 'center',
+  },
+  retryButton: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.l,
+    borderRadius: BORDER_RADIUS.s,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    marginTop: SPACING.s,
+  },
+  retryText: {
+    color: COLORS.primary,
+    fontFamily: FONTS.bodyMedium,
+    fontSize: 14,
+  },
+  footerLoader: {
+    paddingVertical: SPACING.l,
   },
   scrollContent: {
     paddingBottom: CONFIG.LAYOUT.TAB_BAR_FULL_HEIGHT,
@@ -191,7 +211,7 @@ export const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   spotlightList: {
-    paddingLeft: SPACING.m,
+    paddingHorizontal: SPACING.m,
     gap: SPACING.s,
   },
   spotlightCard: {
@@ -240,7 +260,7 @@ export const styles = StyleSheet.create({
     borderRadius: 4,
   },
   posterList: {
-    paddingLeft: SPACING.m,
+    paddingHorizontal: SPACING.m,
     gap: SPACING.s,
   },
   posterCard: {
@@ -251,15 +271,43 @@ export const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.s,
     backgroundColor: COLORS.card,
   },
+  posterBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.overlay.medium,
+  },
   posterTitle: {
     color: COLORS.text.secondary,
     fontFamily: FONTS.bodyMedium,
     fontSize: 12,
   },
-  genreChipList: {
-    paddingLeft: SPACING.m,
+  gridList: {
+    paddingTop: SPACING.xs,
+    paddingBottom: CONFIG.LAYOUT.TAB_BAR_FULL_HEIGHT,
+  },
+  gridRow: {
+    paddingHorizontal: SPACING.m,
     gap: SPACING.s,
-    paddingRight: SPACING.m,
+    marginBottom: SPACING.m,
+  },
+  gridSkeleton: {
+    gap: SPACING.m,
+  },
+  genreBar: {
+    flexGrow: 0,
+    // ScrollViews shrink by default: the list below would squash the chips.
+    flexShrink: 0,
+    marginBottom: SPACING.m,
+  },
+  genreChipList: {
+    paddingHorizontal: SPACING.m,
+    gap: SPACING.s,
   },
   genreChip: {
     flexDirection: 'row',

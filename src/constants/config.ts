@@ -31,6 +31,7 @@ export const CONFIG = {
   },
   LIMITS: {
     SEARCH_HISTORY_LIMIT: 10,
+    /** Shortest query that is searched ("Up" and "It" are real titles). */
     MIN_SEARCH_LENGTH: 2,
     CACHE_MAX_ENTRIES: 100,
     TRENDING_SLICE_LIMIT: 12,
@@ -40,7 +41,26 @@ export const CONFIG = {
   API: {
     CACHE_TTL_MS: 5 * 60 * 1000,
     TMDB_IMAGE_BASE: 'https://image.tmdb.org/t/p/',
-
   },
 };
+
+/** TMDB movie genres offered as browse chips on Explore. */
+export const BROWSE_GENRES: { id: number; name: string }[] = [
+  { id: 28, name: 'Action' },
+  { id: 12, name: 'Adventure' },
+  { id: 16, name: 'Animation' },
+  { id: 35, name: 'Comedy' },
+  { id: 80, name: 'Crime' },
+  { id: 99, name: 'Documentary' },
+  { id: 18, name: 'Drama' },
+  { id: 10751, name: 'Family' },
+  { id: 14, name: 'Fantasy' },
+  { id: 36, name: 'History' },
+  { id: 27, name: 'Horror' },
+  { id: 9648, name: 'Mystery' },
+  { id: 10749, name: 'Romance' },
+  { id: 878, name: 'Sci-Fi' },
+  { id: 53, name: 'Thriller' },
+  { id: 10752, name: 'War' },
+];
 

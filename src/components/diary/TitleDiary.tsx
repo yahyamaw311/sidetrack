@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SPACING, BORDER_RADIUS, TYPE } from '../../constants/theme';
 import { WatchedEpisode, WatchedMovie } from '../../types';
 import { RewatchBadge, SectionHeader } from '../ui/primitives';
+import { formatFullDate } from '../../utils/format';
 
 type Entry = WatchedMovie | WatchedEpisode;
 
@@ -71,9 +72,6 @@ interface TitleDiaryProps {
   title?: string;
 }
 
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-
 const ordinal = (n: number) => {
   const s = ['th', 'st', 'nd', 'rd'];
   const v = n % 100;
@@ -119,7 +117,7 @@ export const TitleDiary: React.FC<TitleDiaryProps> = ({ entries, onEdit, title =
             onPress={() => onEdit(e)}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel={`${ordinal(numberOf.get(e.logId) ?? 1)} watch, ${formatDate(e.watchedDate)}${e.rewatch ? ', rewatch' : ''}${e.rating !== null ? `, rated ${e.rating} stars` : ''}`}
+            accessibilityLabel={`${ordinal(numberOf.get(e.logId) ?? 1)} watch, ${formatFullDate(e.watchedDate)}${e.rewatch ? ', rewatch' : ''}${e.rating !== null ? `, rated ${e.rating} stars` : ''}`}
             accessibilityHint="Double tap to edit or delete this log"
           >
             <View style={[styles.number, e.rewatch && styles.numberRewatch]}>
@@ -127,7 +125,7 @@ export const TitleDiary: React.FC<TitleDiaryProps> = ({ entries, onEdit, title =
             </View>
             <View style={styles.entryBody}>
               <View style={styles.entryTop}>
-                <Text style={styles.entryDate}>{formatDate(e.watchedDate)}</Text>
+                <Text style={styles.entryDate}>{formatFullDate(e.watchedDate)}</Text>
                 {e.rewatch && <RewatchBadge />}
               </View>
               <View style={styles.entryMeta}>

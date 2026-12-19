@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
-import { BlurView } from 'expo-blur';
 import { useAppStore } from '../store/appStore';
 import { COLORS, FONTS, SPACING, BORDER_RADIUS, GRADIENTS } from '../constants/theme';
 import { CONFIG } from '../constants/config';
@@ -31,7 +30,7 @@ export const GDPRConsentModal = React.memo(() => {
 
   return (
     <Modal visible={visible} animationType="slide" transparent={true} onRequestClose={() => {}}>
-      <BlurView intensity={80} tint="dark" style={styles.overlay}>
+      <View style={styles.overlay}>
         <View style={styles.container}>
           <LinearGradient
             colors={GRADIENTS.wrapped}
@@ -52,7 +51,7 @@ export const GDPRConsentModal = React.memo(() => {
               
               <View style={styles.providerBox}>
                 <Text style={styles.providerName}>• TMDB API</Text>
-                <Text style={styles.providerName}>• IMDb GraphQL</Text>
+                <Text style={styles.providerName}>• OMDb (IMDb ratings)</Text>
                 <Text style={styles.providerName}>• YouTube</Text>
               </View>
 
@@ -74,14 +73,16 @@ export const GDPRConsentModal = React.memo(() => {
             </TouchableOpacity>
           </LinearGradient>
         </View>
-      </BlurView>
+      </View>
     </Modal>
   );
 });
 
 const styles = StyleSheet.create({
+  // A plain scrim: blurring here crashes Expo Go on Android while its loading screen is still up.
   overlay: {
     flex: 1,
+    backgroundColor: COLORS.overlay.dark,
     justifyContent: 'center',
     alignItems: 'center',
     padding: SPACING.m,

@@ -48,6 +48,12 @@ describe('parseBackup', () => {
     const result = parseBackup(file({ watchedMovies: [legacy as any] }));
     expect(result.ok && result.data.watchedMovies[0].logId).toMatch(/^legacy-m7-/);
   });
+
+  it('reads watchlist items exported with the old seriesId field', () => {
+    const old = { seriesId: 603, name: 'Old Movie', posterPath: null, addedDate: '2026-03-01T00:00:00.000Z', itemType: 'movie' };
+    const result = parseBackup(file({ watchlist: [old as any] }));
+    expect(result.ok && result.data.watchlist).toEqual([expect.objectContaining({ itemId: 603, itemType: 'movie' })]);
+  });
 });
 
 describe('mergeBackupData', () => {

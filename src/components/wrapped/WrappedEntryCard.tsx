@@ -42,7 +42,7 @@ export const WrappedEntryCard: React.FC<{ onPress: () => void; compact?: boolean
   const year = teaser?.year ?? new Date().getFullYear();
   const title = teaser ? `Your ${year} Wrapped${teaser.partial ? ' so far' : ''}` : 'Sidetrack Wrapped';
   const sub = teaser
-    ? `${formatNumber(teaser.hours)} hours · ${teaser.titles} title${teaser.titles === 1 ? '' : 's'} · tap to play`
+    ? `${formatNumber(teaser.hours)} hour${teaser.hours === 1 ? '' : 's'} · ${teaser.titles} title${teaser.titles === 1 ? '' : 's'} · tap to play`
     : 'Log your first watch to start your year in review';
   const h = compact ? 76 : 168;
 

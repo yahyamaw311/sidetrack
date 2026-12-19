@@ -60,10 +60,9 @@ export const DatePickerModal: React.FC<DatePickerProps> = ({ visible, date, onCo
   };
 
   const selectDay = (day: number) => {
-    const newDate = new Date(viewYear, viewMonth, day, 12, 0, 0);
-    if (newDate <= today) {
-      setSelectedDate(newDate);
-    }
+    if (isFuture(day)) return;
+    // Noon keeps past days stable across time zones; today uses the current time.
+    setSelectedDate(isToday(day) ? new Date() : new Date(viewYear, viewMonth, day, 12, 0, 0));
   };
 
   const isSelected = (day: number) => {
@@ -211,8 +210,8 @@ const dpStyles = StyleSheet.create({
     marginBottom: SPACING.m,
   },
   navBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: BORDER_RADIUS.round,
     backgroundColor: COLORS.surface,
     justifyContent: 'center',

@@ -3,7 +3,7 @@
  * empty states and section headers the same way.
  */
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, StyleProp, ViewStyle } from 'react-native';
+import { View, Text, TextInput, StyleSheet, TouchableOpacity, StyleProp, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { COLORS, SPACING, BORDER_RADIUS, TYPE } from '../../constants/theme';
@@ -33,6 +33,7 @@ export const Chip: React.FC<ChipProps> = ({ label, selected, icon, onPress, tone
         onPress();
       }}
       activeOpacity={0.75}
+      hitSlop={{ top: 6, bottom: 6 }}
       style={[styles.chip, selected && { backgroundColor: bg, borderColor: border }]}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
@@ -77,6 +78,42 @@ export function Segmented<T extends string>({ options, value, onChange, style }:
     </View>
   );
 }
+
+// ── Search field ────────────────────────────────────────────────────────────
+
+interface SearchFieldProps {
+  value: string;
+  onChangeText: (text: string) => void;
+  placeholder: string;
+  accessibilityLabel: string;
+}
+
+/** Filter-as-you-type box for lists that are already on the device. */
+export const SearchField: React.FC<SearchFieldProps> = ({ value, onChangeText, placeholder, accessibilityLabel }) => (
+  <View style={styles.searchField}>
+    <Ionicons name="search" size={16} color={COLORS.text.muted} />
+    <TextInput
+      style={styles.searchInput}
+      placeholder={placeholder}
+      placeholderTextColor={COLORS.text.muted}
+      value={value}
+      onChangeText={onChangeText}
+      returnKeyType="search"
+      autoCorrect={false}
+      accessibilityLabel={accessibilityLabel}
+    />
+    {value.length > 0 && (
+      <TouchableOpacity
+        onPress={() => onChangeText('')}
+        hitSlop={{ top: 14, bottom: 14, left: 14, right: 14 }}
+        accessibilityRole="button"
+        accessibilityLabel="Clear search"
+      >
+        <Ionicons name="close-circle" size={17} color={COLORS.text.secondary} />
+      </TouchableOpacity>
+    )}
+  </View>
+);
 
 // ── Badges ──────────────────────────────────────────────────────────────────
 
@@ -161,12 +198,31 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    height: 30,
+    height: 36,
     borderRadius: BORDER_RADIUS.xs,
   },
   segmentActive: { backgroundColor: COLORS.elevated },
   segmentText: { ...TYPE.label, color: COLORS.text.muted },
   segmentTextActive: { color: COLORS.text.primary, fontFamily: TYPE.bodyStrong.fontFamily },
+  searchField: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.s,
+    height: 44,
+    marginHorizontal: SPACING.m,
+    marginBottom: SPACING.s,
+    paddingHorizontal: SPACING.ms,
+    backgroundColor: COLORS.card,
+    borderRadius: BORDER_RADIUS.s,
+  },
+  searchInput: {
+    flex: 1,
+    height: '100%',
+    paddingVertical: 0,
+    color: COLORS.text.primary,
+    fontFamily: TYPE.body.fontFamily,
+    fontSize: 14,
+  },
   rewatchBadge: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,14 +1,20 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { LayoutAnimation } from 'react-native';
 import { useAppStore } from '../store/appStore';
-import { tmdbService } from '../services/tmdbService';
-import { WatchedEpisode, WatchedMovie } from '../types';
+import { Preferences, WatchedEpisode, WatchedMovie } from '../types';
 import { SnackbarConfig } from '../components/Snackbar';
 import { toTime } from '../services/logEntries';
 
 export type TVDrillLevel = 'shows' | 'episodes';
-export type HistorySortBy = 'date' | 'rating' | 'title';
+export type HistorySortBy = Preferences['logSort'];
 export type HistoryMediaType = 'all' | 'movie' | 'show';
+
+/** A ready-made view of the log, opened from another screen. */
+export interface HistoryPreset {
+  media?: HistoryMediaType;
+  favorites?: boolean;
+  rewatches?: boolean;
+}
 
 export interface ShowGroup {
   seriesId: number;
@@ -40,9 +46,7 @@ export const useHistoryData = () => {
   const storeRestoreEpisodeLog = useAppStore(s => s.restoreEpisodeLog);
   const [snackbar, setSnackbar] = useState<SnackbarConfig | null>(null);
   const hydrate = useAppStore(s => s.hydrate);
-  const hydrated = useAppStore(s => s.hydrated);
-  const [isHydrating, setIsHydrating] = useState(false);
-  const loading = !hydrated || isHydrating;
+  const loading = !useAppStore(s => s.hydrated);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -50,7 +54,6 @@ export const useHistoryData = () => {
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
 
   // TV drill-down state
-  const [tvLevel, setTvLevel] = useState<TVDrillLevel>('shows');
   const [selectedShowId, setSelectedShowId] = useState<number | null>(null);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
 
@@ -59,7 +62,9 @@ export const useHistoryData = () => {
   const [page, setPage] = useState(1);
 
   // Sorting & Filtering
-  const [sortBy, setSortBy] = useState<HistorySortBy>('date');
+  const sortBy = useAppStore(s => s.preferences.logSort);
+  const setPreferences = useAppStore(s => s.setPreferences);
+  const setSortBy = useCallback((logSort: HistorySortBy) => { setPreferences({ logSort }); }, [setPreferences]);
   const [filterMediaType, setFilterMediaType] = useState<HistoryMediaType>('all');
   const [filterGenre, setFilterGenre] = useState<string | null>(null);
   /** Show only logs the user explicitly marked as rewatches. */
@@ -71,24 +76,17 @@ export const useHistoryData = () => {
     return () => { isMounted.current = false; };
   }, []);
 
-  const loadHistory = useCallback(async () => {
-    setIsHydrating(true);
-    await hydrate();
-    if (!isMounted.current) return;
-    setIsHydrating(false);
-  }, [hydrate]);
-
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    tmdbService.clearCache();
-    await hydrate();
-    if (!isMounted.current) return;
-    setPage(1);
-    setRefreshing(false);
+    try {
+      await hydrate();
+    } finally {
+      if (isMounted.current) {
+        setPage(1);
+        setRefreshing(false);
+      }
+    }
   }, [hydrate]);
-
-  // Alias for backward compat (ProfileScreen uses this)
-  const fetchAndSetHistoryData = handleRefresh;
 
   /** Run a delete while showing a per-row spinner, keyed by logId. */
   const withDeleting = async <T,>(logId: string, fn: () => Promise<T>): Promise<T> => {
@@ -270,20 +268,33 @@ export const useHistoryData = () => {
     return selectedShow.episodes;
   }, [selectedShow]);
 
-  const drillIntoShow = (seriesId: number) => {
+  const drillIntoShow = useCallback((seriesId: number) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setSelectedShowId(seriesId);
-    setTvLevel('episodes');
-  };
+  }, []);
 
-  const drillBack = () => {
+  const drillBack = useCallback(() => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setSelectedShowId(null);
-    setTvLevel('shows');
-  };
+  }, []);
+
+  // Falls back to the list by itself once a show has no logs left to show.
+  const tvLevel: TVDrillLevel = selectedShow ? 'episodes' : 'shows';
+  useEffect(() => {
+    if (selectedShowId !== null && !selectedShow) setSelectedShowId(null);
+  }, [selectedShowId, selectedShow]);
+
+  const applyPreset = useCallback((preset: HistoryPreset) => {
+    setSelectedShowId(null);
+    setSearchQuery('');
+    setFilterGenre(null);
+    setFilterMediaType(preset.media ?? 'all');
+    setShowFavoritesOnly(!!preset.favorites);
+    setRewatchesOnly(!!preset.rewatches);
+  }, []);
 
   return {
-    movies,
+    applyPreset,
     episodes,
     loading,
     refreshing,
@@ -294,10 +305,6 @@ export const useHistoryData = () => {
     favoriteMovieIds,
     favoriteEpisodeIds,
     tvLevel,
-    setTvLevel,
-    selectedShowId,
-    setSelectedShowId,
-    showGroups,
     unifiedItems: paginatedItems,
     hasMore: page * PAGE_SIZE < unifiedItems.length,
     loadMore,
@@ -309,8 +316,6 @@ export const useHistoryData = () => {
     handleRemoveEpisode,
     drillIntoShow,
     drillBack,
-    loadHistory,
-    fetchAndSetHistoryData,
     deletingIds,
     snackbar,
     setSnackbar,

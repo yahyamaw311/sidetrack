@@ -193,7 +193,7 @@ export const NumbersSlide: React.FC<{ d: WrappedData; accent: string }> = ({ d, 
         {burst && <Burst colors={CONFETTI} />}
       </View>
       <Rise delay={900}>
-        <Text style={s.bigUnit}>hours watching</Text>
+        <Text style={s.bigUnit}>{d.hours === 1 ? 'hour' : 'hours'} watching</Text>
       </Rise>
       <Rise delay={2000}>
         <Text style={s.body}>

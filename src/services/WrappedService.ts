@@ -494,7 +494,7 @@ export const formatDayKey = (key: string) => {
 export const wrappedShareText = (d: WrappedData) => {
   const lines = [
     `My ${d.year}${d.isPartialYear ? ' so far' : ''} on Sidetrack`,
-    `${formatNumber(d.hours)} hours watched`,
+    `${formatNumber(d.hours)} hour${d.hours === 1 ? '' : 's'} watched`,
     `${d.uniqueMovies} movie${d.uniqueMovies === 1 ? '' : 's'} · ${d.episodeLogs} episode${d.episodeLogs === 1 ? '' : 's'}`,
   ];
   if (d.genres[0]) lines.push(`Top genre: ${d.genres[0].name}`);

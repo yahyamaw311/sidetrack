@@ -5,7 +5,8 @@
     "version": "0.7.0",
     "orientation": "portrait",
     "icon": "./assets/logo.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#07070B",
     "splash": {
       "image": "./assets/logo.png",
       "resizeMode": "contain",

@@ -1,89 +1,83 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { LayoutAnimation } from 'react-native';
 import { tmdbService } from '../services/tmdbService';
 import { StorageProvider } from '../services/StorageProvider';
 import { useAppStore } from '../store/appStore';
+import { SearchResult } from '../types';
+
+/**
+ * Fetch a list and save a copy; when that fails (or we're offline) use the last
+ * saved copy. Throws only when there is nothing at all to show.
+ */
+const loadList = async (
+  fetchList: () => Promise<SearchResult[]>,
+  readCopy: () => Promise<SearchResult[]>,
+  saveCopy: (items: SearchResult[]) => Promise<void>,
+): Promise<SearchResult[]> => {
+  let failure: unknown = new Error('OFFLINE');
+  if (!useAppStore.getState().isOffline) {
+    try {
+      const items = await fetchList();
+      if (items.length > 0) {
+        saveCopy(items).catch(() => {});
+        return items;
+      }
+      failure = new Error('EMPTY_RESPONSE');
+    } catch (error) {
+      failure = error;
+    }
+  }
+  const saved = await readCopy();
+  if (saved.length > 0) return saved;
+  throw failure;
+};
 
 export const useDiscoveryData = () => {
   const queryClient = useQueryClient();
-  const currentlyWatching = useAppStore(s => s.currentlyWatching);
+  const isMounted = useRef(true);
+  useEffect(() => {
+    isMounted.current = true;
+    return () => { isMounted.current = false; };
+  }, []);
   const [refreshing, setRefreshing] = useState(false);
 
-  const { data: trending = [], isLoading: loadingTrending } = useQuery({
-    queryKey: ['trending', 'tv'],
-    queryFn: async () => {
-      if (useAppStore.getState().isOffline) {
-        return await StorageProvider.getTrendingCache();
-      }
-      const data = await tmdbService.getTrending();
-      if (data.length > 0) StorageProvider.setTrendingCache(data);
-      return data;
-    },
+  const shows = useQuery({
+    queryKey: ['discovery', 'trendingShows'],
+    queryFn: () => loadList(tmdbService.getTrending, StorageProvider.getTrendingCache, StorageProvider.setTrendingCache),
+  });
+  const movies = useQuery({
+    queryKey: ['discovery', 'trendingMovies'],
+    queryFn: () => loadList(tmdbService.getTrendingMovies, StorageProvider.getTrendingMovieCache, StorageProvider.setTrendingMovieCache),
+  });
+  const rated = useQuery({
+    queryKey: ['discovery', 'topRated'],
+    queryFn: () => loadList(tmdbService.getTopRatedMovies, StorageProvider.getTopRatedMovieCache, StorageProvider.setTopRatedMovieCache),
   });
 
-  const { data: trendingMovies = [], isLoading: loadingMovies } = useQuery({
-    queryKey: ['trending', 'movies'],
-    queryFn: async () => {
-      if (useAppStore.getState().isOffline) {
-        return await StorageProvider.getTrendingMovieCache();
-      }
-      const data = await tmdbService.getTrendingMovies();
-      if (data.length > 0) StorageProvider.setTrendingMovieCache(data);
-      return data;
-    },
-  });
-
-  const { data: topRated = [], isLoading: loadingTopRated } = useQuery({
-    queryKey: ['topRated', 'movies'],
-    queryFn: async () => {
-      if (useAppStore.getState().isOffline) {
-        return await StorageProvider.getTopRatedMovieCache();
-      }
-      const data = await tmdbService.getTopRatedMovies();
-      if (data.length > 0) StorageProvider.setTopRatedMovieCache(data);
-      return data;
-    },
-  });
-
-  const loading = loadingTrending || loadingMovies || loadingTopRated;
-
-  const loadTrending = useCallback(async (bustCache = false) => {
-    if (bustCache) {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['trending', 'tv'] }),
-        queryClient.invalidateQueries({ queryKey: ['trending', 'movies'] }),
-        queryClient.invalidateQueries({ queryKey: ['topRated', 'movies'] })
-      ]);
-    }
-  }, [queryClient]);
+  const trending = shows.data ?? [];
+  const trendingMovies = movies.data ?? [];
+  const topRated = rated.data ?? [];
+  const hasContent = trending.length + trendingMovies.length + topRated.length > 0;
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([
-      queryClient.refetchQueries({ queryKey: ['trending', 'tv'] }),
-      queryClient.refetchQueries({ queryKey: ['trending', 'movies'] }),
-      queryClient.refetchQueries({ queryKey: ['topRated', 'movies'] }),
-    ]);
-    setRefreshing(false);
-  }, [queryClient]);
-
-  const prevLoading = useRef(loading);
-  useEffect(() => {
-    if (prevLoading.current && !loading) {
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    tmdbService.clearCache(); // otherwise a refresh returns the same in-memory copy
+    try {
+      await queryClient.refetchQueries({ queryKey: ['discovery'] });
+    } finally {
+      if (isMounted.current) setRefreshing(false);
     }
-    prevLoading.current = loading;
-  }, [loading]);
+  }, [queryClient]);
 
   return {
     trending,
     trendingMovies,
     topRated,
-    currentlyWatching,
-    loading,
+    /** First load, nothing to show yet. */
+    loading: !hasContent && (shows.isFetching || movies.isFetching || rated.isFetching),
+    /** Everything failed and there is no saved copy either. */
+    loadError: !hasContent && shows.isError && movies.isError && rated.isError,
     refreshing,
-    loadTrending,
     handleRefresh,
   };
 };

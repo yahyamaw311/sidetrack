@@ -1,12 +1,12 @@
 import React, { useEffect, useState, useRef, useCallback, Suspense, lazy } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ImageBackground, ActivityIndicator, Animated, RefreshControl, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 const YoutubePlayer: any = lazy(() => import('react-native-youtube-iframe'));
 import { COLORS, SPACING, BORDER_RADIUS, GRADIENTS, getRatingColor } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 import { tmdbService } from '../services/tmdbService';
+import { DetailTopBar } from '../components/ui/DetailTopBar';
 import { LogEntrySheet } from '../components/LogEntrySheet';
 import { ActionSheet, ActionSheetConfig } from '../components/ui/ActionSheet';
 import { SeasonBrowser } from '../components/SeasonBrowser';
@@ -14,31 +14,36 @@ import { Snackbar } from '../components/Snackbar';
 import { EpisodeDetailSkeleton } from '../components/episode/EpisodeDetailSkeleton';
 import { CreditList } from '../components/CreditList';
 import { useEpisodeDetail } from '../hooks/useEpisodeDetail';
-import { Episode, WatchedEpisode } from '../types';
+import { Episode, SeasonSummary, WatchedEpisode } from '../types';
 import { TitleDiary, WatchActions } from '../components/diary/TitleDiary';
 import { isLaterWatch } from '../services/logEntries';
+import { EpisodeRef } from '../services/progress';
+import { formatShowYears, joinMeta } from '../utils/format';
 import { styles } from './EpisodeDetail.styles';
 
 interface EpisodeDetailProps {
-  route?: { params: { tvId: number; seasonNumber?: number; episodeNumber?: number } };
+  route?: { params: { tvId: number } };
   onBack?: () => void;
 }
 
 export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) => {
-  const { tvId, seasonNumber: initialSeason, episodeNumber: initialEpisode } = route?.params || { tvId: 1399 };
+  const { tvId } = route?.params || { tvId: 0 };
   const { width, height } = useWindowDimensions();
 
   const {
     episode,
     show,
-    isFavorite,
+    favoriteEpisodeIds,
     isInWatchlist,
     loading,
     refreshing,
     loadError,
     showImdbRating,
-    watchedEpisodeIds,
     episodeWatchCounts,
+    displaySeasons,
+    watchedBySeason,
+    upNext,
+    hasStarted,
     logsForEpisode,
     sheet,
     openLogSheet,
@@ -52,9 +57,12 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
     selectEpisode,
     toggleWatchlist,
     toggleFavorite,
+    markWatched,
+    share,
     handleRefresh,
-  } = useEpisodeDetail(tvId, initialSeason, initialEpisode);
+  } = useEpisodeDetail(tvId);
 
+  const [focus, setFocus] = useState<EpisodeRef | null>(null);
   const [actionSheet, setActionSheet] = useState<ActionSheetConfig | null>(null);
   const [trailerExpanded, setTrailerExpanded] = useState(false);
   const [trailerReady, setTrailerReady] = useState(false);
@@ -108,9 +116,27 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
     });
   };
 
+  const handleMarkSeason = (season: SeasonSummary, unwatched: Episode[]) => {
+    const count = `${unwatched.length} episode${unwatched.length === 1 ? '' : 's'}`;
+    setActionSheet({
+      title: `Mark ${season.name} as watched?`,
+      message: `Logs ${count} without ratings. Episodes you already logged are not changed.`,
+      options: [
+        { label: 'Watched today', icon: 'today-outline', onPress: () => { markWatched(unwatched, 'now'); } },
+        {
+          label: 'Watched when they aired',
+          description: 'Keeps this year\'s stats and Wrapped accurate',
+          icon: 'calendar-outline',
+          onPress: () => { markWatched(unwatched, 'aired'); },
+        },
+      ],
+    });
+  };
+
   // Stable render prop: an inline closure re-rendered every SeasonBrowser row.
   const renderEpisodeExtras = useCallback((ep: Episode) => {
     const logs = logsForEpisode(ep.id);
+    const isFavorite = favoriteEpisodeIds.has(ep.id);
     return (
       <>
         <WatchActions
@@ -119,17 +145,28 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
           onEditLatest={() => openLogSheet(ep, 'edit')}
           onRewatch={() => openLogSheet(ep, 'rewatch')}
         />
+        <View style={styles.actionRow}>
+          <TouchableOpacity
+            style={[styles.actionButton, isFavorite && styles.actionButtonActive]}
+            onPress={() => toggleFavorite(ep)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isFavorite }}
+            accessibilityLabel={isFavorite ? 'Remove episode from favorites' : 'Add episode to favorites'}
+          >
+            <Ionicons
+              name={isFavorite ? 'star' : 'star-outline'}
+              size={18}
+              color={isFavorite ? COLORS.primary : COLORS.text.primary}
+            />
+            <Text style={[styles.actionText, isFavorite && styles.actionTextActive]}>
+              {isFavorite ? 'Favorite episode' : 'Add to favorites'}
+            </Text>
+          </TouchableOpacity>
+        </View>
         <TitleDiary title="Episode diary" entries={logs} onEdit={e => openLogSheet(ep, 'edit', e as WatchedEpisode)} />
       </>
     );
-  }, [logsForEpisode, openLogSheet]);
-
-  const formatRuntime = (mins?: number): string | null => {
-    if (!mins) return null;
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    return h > 0 ? `${h}h ${m}m` : `${m}m`;
-  };
+  }, [logsForEpisode, openLogSheet, favoriteEpisodeIds, toggleFavorite]);
 
   if (loading) {
     return <EpisodeDetailSkeleton onBack={onBack} />;
@@ -145,30 +182,25 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
             <Text style={styles.retryText}>Retry</Text>
           </TouchableOpacity>
         </View>
-        {onBack && (
-          <SafeAreaView style={styles.backSafe}>
-            <TouchableOpacity onPress={onBack} style={styles.backButton}>
-              <Ionicons name="chevron-back" size={22} color={COLORS.text.primary} />
-            </TouchableOpacity>
-          </SafeAreaView>
-        )}
+        <DetailTopBar onBack={onBack} />
       </View>
     );
   }
 
-  // Filter out specials (season 0) from the seasons list
-  const displaySeasons = show.seasons.filter(s => s.season_number > 0) || [];
+  const scoreText = showImdbRating ?? (show.vote_average > 0 ? show.vote_average.toFixed(1) : null);
 
   return (
     <View style={styles.container}>
       <SeasonBrowser
         tvId={tvId}
         displaySeasons={displaySeasons}
-        currentEpisode={episode}
-        watchedEpisodeIds={watchedEpisodeIds}
+        selectedEpisodeId={episode?.id ?? null}
         episodeWatchCounts={episodeWatchCounts}
+        watchedBySeason={watchedBySeason}
+        focus={focus}
         onSelectEpisode={selectEpisode}
         onEpisodeLogPress={handleEpisodeLogPress}
+        onMarkSeason={handleMarkSeason}
         renderEpisodeExtras={renderEpisodeExtras}
         refreshControl={
           <RefreshControl
@@ -176,13 +208,14 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
             onRefresh={handleRefresh}
             tintColor={COLORS.primary}
             colors={[COLORS.primary]}
+            progressBackgroundColor={COLORS.card}
           />
         }
         ListHeaderComponent={
           <>
             {/* Full-bleed backdrop */}
             <ImageBackground
-              source={tmdbService.getImageSource(show.backdrop_path || show.poster_path || episode?.still_path || null, 'w780')}
+              source={tmdbService.getImageSource(show.backdrop_path || show.poster_path, 'w780')}
               style={[styles.backdrop, { height: height * CONFIG.LAYOUT.BACKDROP_HEIGHT_RATIO_LOW }]}
             >
               <LinearGradient
@@ -196,28 +229,15 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
             <View style={styles.content}>
               {/* Title */}
               <Text style={styles.title}>{show.name}</Text>
-              {episode && <Text style={styles.showName}>{episode.name}</Text>}
 
               {/* Meta line */}
               <View style={styles.metaRow}>
                 <Text style={styles.metaText}>
-                  {show.first_air_date ? show.first_air_date.split('-')[0] : ''}
-                  {show.status === 'Ended' && show.last_air_date ? `–${show.last_air_date.split('-')[0]}` : show.first_air_date ? '–Present' : ''}
+                  {joinMeta(
+                    formatShowYears(show.first_air_date, show.last_air_date, show.status),
+                    show.number_of_seasons > 0 && `${show.number_of_seasons} ${show.number_of_seasons === 1 ? 'Season' : 'Seasons'}`,
+                  )}
                 </Text>
-                {show.number_of_seasons ? (
-                  <>
-                    <View style={styles.metaDot} />
-                    <Text style={styles.metaText}>
-                      {show.number_of_seasons} {show.number_of_seasons === 1 ? 'Season' : 'Seasons'}
-                    </Text>
-                  </>
-                ) : null}
-                {formatRuntime(episode?.runtime) && (
-                  <>
-                    <View style={styles.metaDot} />
-                    <Text style={styles.metaText}>{formatRuntime(episode!.runtime)}</Text>
-                  </>
-                )}
                 {showImdbRating && (
                   <>
                     <View style={styles.metaDot} />
@@ -256,21 +276,25 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
                   </Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={[styles.actionButton, isFavorite && styles.actionButtonActive]}
-                  onPress={toggleFavorite}
-                  accessibilityRole="button"
-                  accessibilityLabel={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
-                >
-                  <Ionicons
-                    name={isFavorite ? "star" : "star-outline"}
-                    size={18}
-                    color={isFavorite ? COLORS.primary : COLORS.text.primary}
-                  />
-                  <Text style={[styles.actionText, isFavorite && styles.actionTextActive]}>
-                    {isFavorite ? 'Favorited' : 'Favorite'}
-                  </Text>
-                </TouchableOpacity>
+                {upNext ? (
+                  <TouchableOpacity
+                    style={styles.actionButton}
+                    onPress={() => setFocus({ ...upNext })}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${hasStarted ? 'Continue with' : 'Start with'} season ${upNext.season} episode ${upNext.episode}`}
+                  >
+                    <Ionicons name="play" size={16} color={COLORS.teal} />
+                    <Text style={styles.actionText}>
+                      {hasStarted ? 'Up next' : 'Start'} · S{upNext.season}E{upNext.episode}
+                    </Text>
+                  </TouchableOpacity>
+                ) : hasStarted ? (
+                  <View style={[styles.actionButton, styles.caughtUp]}>
+                    <Ionicons name="checkmark-circle" size={18} color={COLORS.teal} />
+                    <Text style={[styles.actionText, { color: COLORS.teal }]}>All caught up</Text>
+                  </View>
+                ) : null}
+
               </View>
 
               {/* Divider */}
@@ -279,8 +303,8 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
               {/* Overview */}
               <View style={styles.section}>
                 <Text style={styles.sectionLabel}>OVERVIEW</Text>
-                <Text style={styles.overview} numberOfLines={overviewExpanded ? undefined : 4}>{show.overview || episode?.overview || 'No overview available.'}</Text>
-                {(show.overview || episode?.overview || '').length > 200 && (
+                <Text style={styles.overview} numberOfLines={overviewExpanded ? undefined : 4}>{show.overview || 'No overview available.'}</Text>
+                {(show.overview || '').length > 200 && (
                   <TouchableOpacity onPress={() => setOverviewExpanded(!overviewExpanded)} activeOpacity={0.7}>
                     <Text style={styles.readMore}>{overviewExpanded ? 'Read less' : 'Read more'}</Text>
                   </TouchableOpacity>
@@ -292,12 +316,6 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
                 <CreditList 
                   cast={show.credits.cast} 
                   crew={show.credits.crew}
-                />
-              ) : episode?.credits ? (
-                <CreditList 
-                  cast={episode.credits.cast} 
-                  crew={episode.credits.crew} 
-                  guestStars={episode.guest_stars}
                 />
               ) : null}
 
@@ -311,8 +329,8 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
                   </View>
                   <View style={styles.showInfoDivider} />
                   <View style={styles.showInfoItem}>
-                    <Text style={[styles.showInfoValue, { color: getRatingColor(parseFloat(showImdbRating || String(show.vote_average))) }]}>
-                      {showImdbRating || show.vote_average.toFixed(1)}
+                    <Text style={[styles.showInfoValue, scoreText ? { color: getRatingColor(Number(scoreText)) } : null]}>
+                      {scoreText ?? '–'}
                     </Text>
                     <Text style={styles.showInfoLabel}>{showImdbRating ? 'IMDb' : 'Rating'}</Text>
                   </View>
@@ -389,14 +407,7 @@ export const EpisodeDetail: React.FC<EpisodeDetailProps> = ({ route, onBack }) =
         }
       />
 
-      {/* Fixed back button – stays in place during scroll */}
-      {onBack && (
-        <SafeAreaView style={styles.backSafe} pointerEvents="box-none">
-          <TouchableOpacity onPress={onBack} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Go back">
-            <Ionicons name="chevron-back" size={22} color={COLORS.text.primary} />
-          </TouchableOpacity>
-        </SafeAreaView>
-      )}
+      <DetailTopBar onBack={onBack} onShare={share} />
 
       {/* Watched Episode Modal */}
       <LogEntrySheet

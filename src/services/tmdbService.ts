@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { ImageSourcePropType } from 'react-native';
+import { ImageSourcePropType, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { TMDBResponse, SearchResult, TVShowDetail, SeasonDetail, MovieDetail, EpisodeDetailData } from '../types';
 import { notifyErrorGlobal } from '../contexts/ErrorNotifier';
@@ -33,18 +33,23 @@ function sanitizeError(error: unknown): string {
 const BASE_URL = Constants.expoConfig?.extra?.tmdbBaseUrl || 'https://api.themoviedb.org/3';
 const OMDB_API_URL = 'https://www.omdbapi.com/';
 const OMDB_API_KEY = Constants.expoConfig?.extra?.omdbApiKey || '';
+let warnedMissingOmdbKey = false;
 
 const tmdbClient = axios.create({
   baseURL: BASE_URL,
   timeout: 10000,
   headers: {
-    'User-Agent': 'Sidetrack/1.0',
+    // Browsers refuse to let a page set this header and log an error for every request.
+    ...(Platform.OS !== 'web' && { 'User-Agent': 'Sidetrack/1.0' }),
     'Content-Type': 'application/json',
   },
   params: {
     language: 'en-US',
   },
 });
+
+/** v4 read tokens are long JWTs sent as a header; v3 keys go in the query. */
+const isBearerToken = (key: string) => key.length > 50;
 
 // Interceptor to dynamically attach the BYOK API Key
 tmdbClient.interceptors.request.use(config => {
@@ -53,9 +58,7 @@ tmdbClient.interceptors.request.use(config => {
     || process.env.EXPO_PUBLIC_TMDB_API_KEY
     || process.env.TMDB_API_KEY
     || '';
-  const isBearerToken = tmdbApiKey.length > 50;
-
-  if (isBearerToken) {
+  if (isBearerToken(tmdbApiKey)) {
     config.headers.Authorization = `Bearer ${tmdbApiKey}`;
   } else {
     config.params = config.params || {};
@@ -239,6 +242,19 @@ export const tmdbService = {
   /** Drop cached entries whose key starts with the given prefix */
   invalidatePrefix,
 
+  /** Ask TMDB whether a key works, before it is saved. */
+  checkApiKey: async (key: string): Promise<'valid' | 'invalid' | 'unreachable'> => {
+    try {
+      await axios.get(`${tmdbClient.defaults.baseURL}/configuration`, {
+        timeout: 8000,
+        ...(isBearerToken(key) ? { headers: { Authorization: `Bearer ${key}` } } : { params: { api_key: key } }),
+      });
+      return 'valid';
+    } catch (error) {
+      return axios.isAxiosError(error) && error.response?.status === 401 ? 'invalid' : 'unreachable';
+    }
+  },
+
   /**
    * Search for multi (TV, Movies)
    */
@@ -256,27 +272,26 @@ export const tmdbService = {
       };
     } catch (error) {
       console.error('TMDB Search Error:', sanitizeError(error));
-      notifyErrorGlobal('Search failed — check your connection', 'api');
-      throw error;
+      throw error; // the search screen shows its own error + retry
     }
   },
 
   /**
-   * Get Trending TV Shows
+   * Get Trending TV Shows. Throws when offline or the request fails, so callers
+   * can fall back to a saved copy instead of showing an empty screen.
    */
   getTrending: async (): Promise<SearchResult[]> => {
     const cacheKey = 'trending_tv_week';
     const cached = getCached<SearchResult[]>(cacheKey);
     if (cached) return cached;
-    if (useAppStore.getState().isOffline) return [];
+    if (useAppStore.getState().isOffline) throw new Error('OFFLINE');
     try {
       const data = await fetchWithDedup<TMDBResponse<SearchResult>>('/trending/tv/week');
       setCache(cacheKey, data.results);
       return data.results;
     } catch (error) {
       console.error('TMDB Trending Error:', sanitizeError(error));
-      notifyErrorGlobal('Could not load trending shows', 'api');
-      return [];
+      throw error;
     }
   },
 
@@ -287,15 +302,14 @@ export const tmdbService = {
     const cacheKey = 'trending_movie_week';
     const cached = getCached<SearchResult[]>(cacheKey);
     if (cached) return cached;
-    if (useAppStore.getState().isOffline) return [];
+    if (useAppStore.getState().isOffline) throw new Error('OFFLINE');
     try {
       const data = await fetchWithDedup<TMDBResponse<SearchResult>>('/trending/movie/week');
       setCache(cacheKey, data.results);
       return data.results;
     } catch (error) {
       console.error('TMDB Trending Movies Error:', sanitizeError(error));
-      notifyErrorGlobal('Could not load trending movies', 'api');
-      return [];
+      throw error;
     }
   },
 
@@ -306,7 +320,7 @@ export const tmdbService = {
     const cacheKey = 'top_rated_movies';
     const cached = getCached<SearchResult[]>(cacheKey);
     if (cached) return cached;
-    if (useAppStore.getState().isOffline) return [];
+    if (useAppStore.getState().isOffline) throw new Error('OFFLINE');
     try {
       const data = await fetchWithDedup<TMDBResponse<SearchResult>>('/movie/top_rated');
       const results = data.results.map(r => ({ ...r, media_type: 'movie' as const }));
@@ -314,8 +328,7 @@ export const tmdbService = {
       return results;
     } catch (error) {
       console.error('TMDB Top Rated Error:', sanitizeError(error));
-      notifyErrorGlobal('Could not load top rated movies', 'api');
-      return [];
+      throw error;
     }
   },
 
@@ -326,10 +339,10 @@ export const tmdbService = {
     const cacheKey = `discover_genre_${genreId}_page_${page}`;
     const cached = getCached<{ results: SearchResult[], hasNextPage: boolean }>(cacheKey);
     if (cached) return cached;
-    if (useAppStore.getState().isOffline) return { results: [], hasNextPage: false };
+    if (useAppStore.getState().isOffline) throw new Error('OFFLINE');
     try {
       const data = await fetchWithDedup<TMDBResponse<SearchResult>>('/discover/movie', {
-        params: { with_genres: genreId, sort_by: 'popularity.desc' },
+        params: { with_genres: genreId, sort_by: 'popularity.desc', page },
       });
       const results = data.results.map(r => ({ ...r, media_type: 'movie' as const }));
       const output = {
@@ -340,8 +353,7 @@ export const tmdbService = {
       return output;
     } catch (error) {
       console.error('TMDB Discover Genre Error:', sanitizeError(error));
-      notifyErrorGlobal('Could not load genre movies', 'api');
-      return { results: [], hasNextPage: false };
+      throw error;
     }
   },
 
@@ -457,9 +469,10 @@ export const tmdbService = {
     if (cached) return cached;
     if (useAppStore.getState().isOffline) return null;
     if (!OMDB_API_KEY) {
-      const message = 'IMDb ratings unavailable: OMDb API key is not configured';
-      console.error(message);
-      notifyErrorGlobal(message, 'api');
+      // A missing key is a build setting, not something the user can act on:
+      // screens fall back to the TMDB score.
+      if (!warnedMissingOmdbKey) console.warn('IMDb ratings unavailable: OMDb API key is not configured');
+      warnedMissingOmdbKey = true;
       return null;
     }
     try {
@@ -484,8 +497,8 @@ export const tmdbService = {
       }
       return null;
     } catch (error) {
-      console.error('OMDb IMDb Rating Error:', sanitizeError(error));
-      notifyErrorGlobal('Could not fetch IMDb ratings', 'api');
+      // Extras (ratings, trailers) are optional: log, but don't interrupt with a toast.
+      console.warn('OMDb IMDb Rating Error:', sanitizeError(error));
       return null;
     }
   },
@@ -507,17 +520,18 @@ export const tmdbService = {
       return imdbId;
     } catch (error) {
       console.error(`TMDB Episode External IDs Error:`, sanitizeError(error));
-      notifyErrorGlobal('Could not fetch external IDs', 'api');
       return null;
     }
   },
 
   /**
-   * Get IMDb rating for a specific episode (fetches episode IMDb ID, then queries IMDb GraphQL)
+   * Get IMDb rating for a specific episode (fetches episode IMDb ID, then queries OMDb)
    */
   getIMDbEpisodeRating: async (tvId: number, seasonNumber: number, episodeNumber: number): Promise<{ imdbRating: string; imdbVotes: string } | null> => {
+    if (!OMDB_API_KEY) return null; // don't look up ids that can't be used
     try {
-      const episodeImdbId = await tmdbService.getEpisodeImdbId(tvId, seasonNumber, episodeNumber);
+      // Opening a season asks for every episode at once: limit both lookups.
+      const episodeImdbId = await withConcurrencyLimit(() => tmdbService.getEpisodeImdbId(tvId, seasonNumber, episodeNumber));
       if (!episodeImdbId) return null;
       let omdb: { imdbRating: string; imdbVotes: string } | null = null;
       if (!useAppStore.getState().isOffline) {
@@ -557,7 +571,6 @@ export const tmdbService = {
       return key;
     } catch (error) {
       console.error('TMDB Movie Trailer Error:', sanitizeError(error));
-      notifyErrorGlobal('Could not load trailer', 'api');
       return null;
     }
   },
@@ -582,7 +595,6 @@ export const tmdbService = {
       return key;
     } catch (error) {
       console.error('TMDB TV Trailer Error:', sanitizeError(error));
-      notifyErrorGlobal('Could not load trailer', 'api');
       return null;
     }
   },

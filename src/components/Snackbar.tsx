@@ -23,12 +23,6 @@ const ICON_MAP = {
     info: { name: 'information-circle' as const, color: COLORS.primary },
 };
 
-const BG_MAP = {
-    success: COLORS.tealMuted,
-    error: COLORS.coralMuted,
-    info: COLORS.primaryMuted,
-};
-
 export const Snackbar: React.FC<SnackbarProps> = ({ config, onDismiss }) => {
     const insets = useSafeAreaInsets();
     const translateY = useRef(new Animated.Value(80)).current;
@@ -72,14 +66,13 @@ export const Snackbar: React.FC<SnackbarProps> = ({ config, onDismiss }) => {
 
     const type = config.type ?? 'success';
     const icon = ICON_MAP[type];
-    const bg = BG_MAP[type];
 
     // Sit above the tab bar: tab bar is ~56px of content + safe-area bottom
     const bottomOffset = insets.bottom + 72;
 
     return (
         <Animated.View
-            style={[styles.container, { bottom: bottomOffset, backgroundColor: bg, transform: [{ translateY }], opacity }]}
+            style={[styles.container, { bottom: bottomOffset, borderColor: icon.color + '66', transform: [{ translateY }], opacity }]}
             pointerEvents="box-none"
         >
             <TouchableOpacity
@@ -91,7 +84,7 @@ export const Snackbar: React.FC<SnackbarProps> = ({ config, onDismiss }) => {
                 accessibilityHint="Double tap to dismiss"
             >
                 <Ionicons name={icon.name} size={20} color={icon.color} />
-                <Text style={[styles.message, { color: icon.color }]} numberOfLines={2}>{config.message}</Text>
+                <Text style={styles.message} numberOfLines={2}>{config.message}</Text>
             </TouchableOpacity>
             {config.action && (
                 <TouchableOpacity
@@ -119,8 +112,8 @@ const styles = StyleSheet.create({
         paddingHorizontal: SPACING.m,
         paddingVertical: SPACING.s,
         borderRadius: BORDER_RADIUS.m,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: COLORS.white.alpha06,
+        borderWidth: 1,
+        backgroundColor: COLORS.elevated,
         zIndex: 9999,
         elevation: 10,
         flexDirection: 'row',
@@ -129,7 +122,8 @@ const styles = StyleSheet.create({
     },
     action: {
         paddingHorizontal: SPACING.ms,
-        paddingVertical: SPACING.xs,
+        minHeight: 34,
+        justifyContent: 'center',
         borderRadius: BORDER_RADIUS.round,
         backgroundColor: COLORS.white.alpha10,
     },
@@ -139,12 +133,14 @@ const styles = StyleSheet.create({
         color: COLORS.text.primary,
     },
     touchable: {
+        minHeight: 34,
         flexDirection: 'row',
         alignItems: 'center',
         gap: SPACING.s,
         flex: 1,
     },
     message: {
+        color: COLORS.text.primary,
         fontFamily: FONTS.bodyMedium,
         fontSize: 14,
         flex: 1,

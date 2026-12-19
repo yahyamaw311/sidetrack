@@ -1,5 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { View, StyleSheet, Animated, PanResponder, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { COLORS, SPACING, BORDER_RADIUS } from '../constants/theme';
 
@@ -25,6 +26,8 @@ export const SwipeDismissSheet: React.FC<SwipeDismissSheetProps> = ({
   showHandle = true,
 }) => {
   const { height } = useWindowDimensions();
+  // Sheets open in a full-screen Modal: without this the header sits under the notch.
+  const insets = useSafeAreaInsets();
   const translateY = useRef(new Animated.Value(animateIn ? height : 0)).current;
 
   useEffect(() => {
@@ -39,9 +42,13 @@ export const SwipeDismissSheet: React.FC<SwipeDismissSheetProps> = ({
     }
   }, [animateIn, translateY]);
 
+  // The pan responder is created once and would keep the first render's values.
+  const latest = useRef({ onDismiss, height });
+  latest.current = { onDismiss, height };
+
   const animateOut = (velocity = 0) => {
     Animated.spring(translateY, {
-      toValue: height,
+      toValue: latest.current.height,
       velocity,
       damping: 30,
       stiffness: 300,
@@ -51,7 +58,7 @@ export const SwipeDismissSheet: React.FC<SwipeDismissSheetProps> = ({
       restSpeedThreshold: 0.1,
       useNativeDriver: true,
     }).start(({ finished }) => {
-      if (finished) onDismiss();
+      if (finished) latest.current.onDismiss();
     });
   };
 
@@ -80,7 +87,7 @@ export const SwipeDismissSheet: React.FC<SwipeDismissSheetProps> = ({
         }
       },
       onPanResponderRelease: (_, g) => {
-        if (g.dy > height * DISMISS_FRACTION || g.vy >= DISMISS_VELOCITY) {
+        if (g.dy > latest.current.height * DISMISS_FRACTION || g.vy >= DISMISS_VELOCITY) {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           animateOut(g.vy);
         } else {
@@ -92,7 +99,7 @@ export const SwipeDismissSheet: React.FC<SwipeDismissSheetProps> = ({
   ).current;
 
   return (
-    <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
+    <Animated.View style={[styles.sheet, { marginTop: insets.top, transform: [{ translateY }] }]}>
       {showHandle && (
         <View style={styles.handleArea} {...panResponder.panHandlers}>
           <View style={styles.handle} />

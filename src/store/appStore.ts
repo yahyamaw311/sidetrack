@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 import Constants from 'expo-constants';
-import { StorageProvider } from '../services/StorageProvider';
+import { DEFAULT_PREFERENCES, StorageProvider } from '../services/StorageProvider';
 import { DetailCache } from '../services/DetailCache';
 import { notifyErrorGlobal } from '../contexts/ErrorNotifier';
-import { createLogId, isLaterWatch, latestLog, toTime } from '../services/logEntries';
+import { createLogId, isLaterWatch, latestLog, sortByDateDesc, toTime } from '../services/logEntries';
 import { mergeBackupData } from '../services/BackupService';
 import {
+  Preferences,
   WatchedMovie,
   WatchedEpisode,
   QueuedItem,
@@ -70,7 +71,8 @@ interface AppState {
   consentGiven: boolean | null;
   setConsentGiven: (given: boolean) => Promise<void>;
   tmdbApiKey: string | null;
-  setTmdbApiKey: (key: string) => Promise<void>;
+  /** Save the user's own key; null goes back to the built-in one. Resolves false if it couldn't be saved. */
+  setTmdbApiKey: (key: string | null) => Promise<boolean>;
 
   // ── Movie diary ─────────────────────────────────────────────
   logMovie: (entry: NewMovieLog) => Promise<LogOutcome<WatchedMovie> | null>;
@@ -84,18 +86,31 @@ interface AppState {
   updateEpisodeLog: (entry: WatchedEpisode) => Promise<boolean>;
   removeEpisodeLog: (logId: string) => Promise<WatchedEpisode | null>;
   restoreEpisodeLog: (entry: WatchedEpisode) => Promise<boolean>;
+  /**
+   * Log many episodes at once. Already watched ones are left alone (never a
+   * rewatch). Resolves with the logs that were added, or null if saving failed.
+   */
+  logEpisodes: (entries: NewEpisodeLog[]) => Promise<WatchedEpisode[] | null>;
+  removeEpisodeLogs: (logIds: string[]) => Promise<boolean>;
 
   // ── Favorites ───────────────────────────────────────────────
   toggleFavoriteMovie: (movieId: number, isFavorite: boolean, movieInfo?: FavoriteMovie) => Promise<void>;
   toggleFavoriteEpisode: (episodeId: number, isFavorite: boolean) => Promise<void>;
 
   // ── Watchlist ───────────────────────────────────────────────
-  addToWatchlist: (item: QueuedItem) => Promise<void>;
-  removeFromWatchlist: (itemId: number, itemType: 'tv' | 'movie') => Promise<void>;
+  /** Add (or put back, keeping its original date) an item. Resolves false if it couldn't be saved. */
+  addToWatchlist: (item: QueuedItem) => Promise<boolean>;
+  /** Remove an item. Resolves with it (for Undo), or null if nothing was removed. */
+  removeFromWatchlist: (itemId: number, itemType: 'tv' | 'movie') => Promise<QueuedItem | null>;
 
   // ── Currently Watching ──────────────────────────────────────
   addToCurrentlyWatching: (item: CurrentlyWatchingItem) => Promise<void>;
-  removeFromCurrentlyWatching: (seriesId: number) => Promise<void>;
+  /** Resolves with the removed show (for Undo), or null if nothing was removed. */
+  removeFromCurrentlyWatching: (seriesId: number) => Promise<CurrentlyWatchingItem | null>;
+
+  // ── Preferences ─────────────────────────────────────────────
+  preferences: Preferences;
+  setPreferences: (changes: Partial<Preferences>) => Promise<void>;
 
   // ── Data management ─────────────────────────────────────────
   /** Replace all user data with an already-validated snapshot. */
@@ -113,7 +128,8 @@ interface AppState {
   setIsOffline: (isOffline: boolean) => void;
 }
 
-const envTmdbKey = (Constants.expoConfig?.extra?.tmdbApiKey || process.env.EXPO_PUBLIC_TMDB_API_KEY || null) as string | null;
+/** Key bundled at build time, if any. A key the user saved always wins. */
+export const builtInTmdbKey = (Constants.expoConfig?.extra?.tmdbApiKey || process.env.EXPO_PUBLIC_TMDB_API_KEY || null) as string | null;
 
 export const useAppStore = create<AppState>()((set, get) => {
   /** Re-sync slices from storage (the source of truth) after a failed write. */
@@ -197,7 +213,8 @@ export const useAppStore = create<AppState>()((set, get) => {
     hydrated: false,
     bootError: null,
     consentGiven: null,
-    tmdbApiKey: envTmdbKey,
+    tmdbApiKey: builtInTmdbKey,
+    preferences: DEFAULT_PREFERENCES,
     isOffline: false,
 
     setIsOffline: (isOffline) => {
@@ -219,7 +236,10 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     // ── Hydrate from storage ────────────────────────────────────
     hydrate: async () => {
-      const [movies, episodes, watchlist, favMovies, favEpisodeIds, cw, consentGiven, apiKey] = await Promise.all([
+      // Let in-flight writes land first, or a refresh right after a delete
+      // would read the old data and bring the deleted item back.
+      await StorageProvider.whenIdle();
+      const [movies, episodes, watchlist, favMovies, favEpisodeIds, cw, consentGiven, apiKey, preferences] = await Promise.all([
         StorageProvider.getWatchedMovies(),
         StorageProvider.getAllWatchedEpisodes(),
         StorageProvider.getWatchlist(),
@@ -228,6 +248,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         StorageProvider.getCurrentlyWatching(),
         StorageProvider.hasGivenConsent(),
         StorageProvider.getTmdbApiKey(),
+        StorageProvider.getPreferences(),
       ]);
       set({
         watchedMovies: movies,
@@ -239,18 +260,30 @@ export const useAppStore = create<AppState>()((set, get) => {
         hydrated: true,
         bootError: null,
         consentGiven,
-        tmdbApiKey: apiKey || envTmdbKey,
+        tmdbApiKey: apiKey || builtInTmdbKey,
+        preferences,
       });
     },
 
     setConsentGiven: async (given) => {
       set({ consentGiven: given });
-      await StorageProvider.setConsentGiven(given);
+      try {
+        await StorageProvider.setConsentGiven(given);
+      } catch (e) {
+        // Still valid for this session; the question comes back next launch.
+        console.warn('[appStore] could not save consent', e);
+      }
     },
 
     setTmdbApiKey: async (key) => {
-      set({ tmdbApiKey: key });
-      await StorageProvider.setTmdbApiKey(key);
+      try {
+        await StorageProvider.setTmdbApiKey(key);
+      } catch (e) {
+        console.warn('[appStore] could not save API key', e);
+        return false;
+      }
+      set({ tmdbApiKey: key || builtInTmdbKey });
+      return true;
     },
 
     // ── Movie diary ─────────────────────────────────────────────
@@ -315,6 +348,31 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     restoreEpisodeLog: (entry) => putEpisodeLog(entry, "Couldn't restore episode log"),
 
+    logEpisodes: async (entries) => {
+      const watched = new Set(get().watchedEpisodes.map(e => e.episodeId));
+      const added = entries
+        .filter(e => !watched.has(e.episodeId))
+        .map(e => ({ ...e, logId: createLogId() } as WatchedEpisode));
+      if (added.length === 0) return [];
+      const ok = await commit(
+        () => set(s => ({ watchedEpisodes: sortByDateDesc([...s.watchedEpisodes, ...added]) })),
+        () => StorageProvider.saveEpisodeLogs(added),
+        resync.episodes,
+        "Couldn't save episodes — change reverted",
+      );
+      return ok ? added : null;
+    },
+
+    removeEpisodeLogs: (logIds) => {
+      const ids = new Set(logIds);
+      return commit(
+        () => set(s => ({ watchedEpisodes: s.watchedEpisodes.filter(e => !ids.has(e.logId)) })),
+        () => StorageProvider.deleteEpisodeLogs(logIds),
+        resync.episodes,
+        "Couldn't remove episodes — change reverted",
+      );
+    },
+
     // ── Favorites ───────────────────────────────────────────────
     toggleFavoriteMovie: async (movieId, isFavorite, movieInfo) => {
       await commit(
@@ -343,24 +401,26 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     // ── Watchlist ───────────────────────────────────────────────
-    addToWatchlist: async (item) => {
-      await commit(
-        () => set(s => ({
-          watchlist: [item, ...s.watchlist.filter(w => !(w.itemId === item.itemId && w.itemType === item.itemType))],
-        })),
-        () => StorageProvider.addToWatchlist(item),
-        resync.watchlist,
-        "Couldn't update watchlist — change reverted",
-      );
-    },
+    addToWatchlist: (item) => commit(
+      () => set(s => ({
+        watchlist: [item, ...s.watchlist.filter(w => !(w.itemId === item.itemId && w.itemType === item.itemType))]
+          .sort((a, b) => toTime(b.addedDate) - toTime(a.addedDate)),
+      })),
+      () => StorageProvider.addToWatchlist(item),
+      resync.watchlist,
+      "Couldn't update watchlist — change reverted",
+    ),
 
     removeFromWatchlist: async (itemId, itemType) => {
-      await commit(
+      const removed = get().watchlist.find(w => w.itemId === itemId && w.itemType === itemType) ?? null;
+      if (!removed) return null;
+      const ok = await commit(
         () => set(s => ({ watchlist: s.watchlist.filter(w => !(w.itemId === itemId && w.itemType === itemType)) })),
         () => StorageProvider.removeFromWatchlist(itemId, itemType),
         resync.watchlist,
         "Couldn't update watchlist — change reverted",
       );
+      return ok ? removed : null;
     },
 
     // ── Currently Watching ──────────────────────────────────────
@@ -379,12 +439,26 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     removeFromCurrentlyWatching: async (seriesId) => {
-      await commit(
+      const removed = get().currentlyWatching.find(i => i.seriesId === seriesId) ?? null;
+      if (!removed) return null;
+      const ok = await commit(
         () => set(s => ({ currentlyWatching: s.currentlyWatching.filter(i => i.seriesId !== seriesId) })),
         () => StorageProvider.removeFromCurrentlyWatching(seriesId),
         resync.currentlyWatching,
         "Couldn't update currently watching — change reverted",
       );
+      return ok ? removed : null;
+    },
+
+    // ── Preferences ─────────────────────────────────────────────
+    setPreferences: async (changes) => {
+      set(s => ({ preferences: { ...s.preferences, ...changes } }));
+      try {
+        await StorageProvider.savePreferences(changes);
+      } catch (e) {
+        // Still applies until the app closes: not worth interrupting anyone for.
+        console.warn('[appStore] could not save preferences', e);
+      }
     },
 
     // ── Data management ─────────────────────────────────────────

@@ -2,6 +2,8 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { tmdbService } from '../services/tmdbService';
+import { shareText, titleShareText } from '../utils/share';
+import { yearOf } from '../utils/format';
 import { DetailCache } from '../services/DetailCache';
 import { useAppStore } from '../store/appStore';
 import { WatchedMovie, LogFormData, LogSheetMode } from '../types';
@@ -92,7 +94,7 @@ export const useMovieDetail = (movieId: number) => {
       if (useAppStore.getState().isOffline) return null;
       return await tmdbService.getMovieTrailer(movieId);
     },
-    enabled: !!movieId && !useAppStore.getState().isOffline,
+    enabled: !!movieId,
   });
 
   const loadError = !!error;
@@ -122,7 +124,7 @@ export const useMovieDetail = (movieId: number) => {
 
   const toggleFavorite = async () => {
     if (!movie) return;
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const newState = !isFavorite;
     await storeToggleFavorite(movieId, newState, newState ? {
       movieId: movie.id,
@@ -205,12 +207,22 @@ export const useMovieDetail = (movieId: number) => {
     });
   }, [storeRemoveMovieLog, storeRestoreMovieLog]);
 
+  const share = async () => {
+    if (!movie) return;
+    const result = await shareText(titleShareText('movie', movieId, movie.title, yearOf(movie.release_date)), movie.title);
+    if (!isMounted.current) return;
+    if (result === 'copied') setSnackbar({ message: 'Link copied' });
+    else if (result === 'failed') setSnackbar({ message: "Couldn't share this", type: 'error' });
+  };
+
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     tmdbService.clearCache();
-    await loadData();
-    if (!isMounted.current) return;
-    setRefreshing(false);
+    try {
+      await loadData();
+    } finally {
+      if (isMounted.current) setRefreshing(false);
+    }
   }, [loadData]);
 
   return {
@@ -241,5 +253,6 @@ export const useMovieDetail = (movieId: number) => {
     handleRefresh,
     toggleWatchlist,
     toggleFavorite,
+    share,
   };
 };

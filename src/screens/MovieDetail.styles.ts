@@ -40,24 +40,6 @@ export const styles = StyleSheet.create({
   backdropGradient: {
     ...StyleSheet.absoluteFillObject,
   },
-  backSafe: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 10,
-  },
-  backButton: {
-    margin: SPACING.m,
-    width: 40,
-    height: 40,
-    borderRadius: BORDER_RADIUS.round,
-    backgroundColor: COLORS.overlay.light,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-  },
   backdropRating: {
     position: 'absolute',
     bottom: SPACING.l,
@@ -123,19 +105,6 @@ export const styles = StyleSheet.create({
     color: COLORS.text.secondary,
     fontFamily: FONTS.mono,
     fontSize: 13,
-  },
-  metaDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: COLORS.text.muted,
-  },
-  statusText: {
-    color: COLORS.primary,
-    fontFamily: FONTS.mono,
-    fontSize: 12,
-    textTransform: 'uppercase',
-    letterSpacing: LETTER_SPACING.wide,
   },
   genreRow: {
     flexDirection: 'row',

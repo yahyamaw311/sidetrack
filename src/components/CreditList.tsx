@@ -43,14 +43,15 @@ export const CreditList: React.FC<CreditListProps> = React.memo(({
   // For episodes, guest stars are often prominent
   const combinedCast = useMemo(() => [...guestStars, ...cast].slice(0, 15), [guestStars, cast]);
 
-  if (combinedCast.length === 0 && !director && writers.length === 0) return null;
-
   const renderCastCard = useCallback(({ item, index }: { item: CreditPerson; index: number }) => (
     <CastCard person={item} idx={index} />
   ), []);
 
   const keyExtractor = useCallback((person: CreditPerson, idx: number) =>
     `${person.id}-${person.character}-${idx}`, []);
+
+  // After every hook: an early return above them crashes when credits arrive later.
+  if (combinedCast.length === 0 && !director && writers.length === 0) return null;
 
   return (
     <View style={styles.container}>
@@ -108,6 +109,8 @@ export const CreditList: React.FC<CreditListProps> = React.memo(({
 const styles = StyleSheet.create({
   container: {
     marginVertical: SPACING.m,
+    // Cancel the page margin so cards can scroll edge to edge; children re-add it.
+    marginHorizontal: -SPACING.m,
   },
   sectionLabel: {
     fontSize: 12,
@@ -143,7 +146,8 @@ const styles = StyleSheet.create({
     color: COLORS.text.primary,
   },
   castCharacter: {
-    fontSize: 10,
+    fontSize: 11,
+    fontFamily: FONTS.body,
     color: COLORS.text.muted,
     marginTop: SPACING.xxs,
   },
@@ -158,7 +162,8 @@ const styles = StyleSheet.create({
     minWidth: '40%',
   },
   crewLabel: {
-    fontSize: 10,
+    fontSize: 11,
+    fontFamily: FONTS.body,
     color: COLORS.text.muted,
     textTransform: 'uppercase',
     letterSpacing: LETTER_SPACING.half,

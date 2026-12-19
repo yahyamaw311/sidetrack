@@ -1,7 +1,9 @@
 // ── Mock StorageProvider ──
 // jest.mock is hoisted before imports
 jest.mock('../../services/StorageProvider', () => ({
+  DEFAULT_PREFERENCES: { watchlistSort: 'newest', logSort: 'date' },
   StorageProvider: {
+    whenIdle: jest.fn().mockResolvedValue(undefined),
     getWatchedMovies: jest.fn().mockResolvedValue([]),
     getAllWatchedEpisodes: jest.fn().mockResolvedValue([]),
     getWatchlist: jest.fn().mockResolvedValue([]),
@@ -21,6 +23,10 @@ jest.mock('../../services/StorageProvider', () => ({
     removeFromWatchlist: jest.fn().mockResolvedValue(undefined),
     addToCurrentlyWatching: jest.fn().mockResolvedValue(undefined),
     removeFromCurrentlyWatching: jest.fn().mockResolvedValue(undefined),
+    saveEpisodeLogs: jest.fn().mockResolvedValue(undefined),
+    deleteEpisodeLogs: jest.fn().mockResolvedValue(undefined),
+    getPreferences: jest.fn().mockResolvedValue({ watchlistSort: 'title', logSort: 'date' }),
+    savePreferences: jest.fn().mockResolvedValue(undefined),
     exportUserData: jest.fn(),
     replaceUserData: jest.fn().mockResolvedValue(undefined),
   },
@@ -333,5 +339,67 @@ describe('appStore', () => {
       expect(mocked.replaceUserData).toHaveBeenCalledWith(incoming);
       expect(mocked.exportUserData).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('logEpisodes (season at once)', () => {
+  beforeEach(resetStore);
+
+  const entry = (episodeId: number, watchedDate = '2026-01-02T12:00:00.000Z') => ({
+    episodeId, seriesId: 1, seriesName: 'Show', episodeName: `E${episodeId}`, stillPath: null,
+    seasonNumber: 1, episodeNumber: episodeId, rating: null, watchedDate,
+  }) as Parameters<ReturnType<typeof useAppStore.getState>['logEpisodes']>[0][number];
+
+  it('adds only episodes without a log, in one write, never as rewatches', async () => {
+    await useAppStore.getState().logEpisode({ ...entry(1), rating: 4 });
+    const added = await useAppStore.getState().logEpisodes([entry(1), entry(2), entry(3)]);
+    expect(added?.map(e => e.episodeId)).toEqual([2, 3]);
+    expect(new Set(added?.map(e => e.logId)).size).toBe(2);
+    const logs = useAppStore.getState().watchedEpisodes;
+    expect(logs).toHaveLength(3);
+    expect(logs.find(e => e.episodeId === 1)?.rating).toBe(4);
+    expect(logs.some(e => e.rewatch)).toBe(false);
+    expect(mocked.saveEpisodeLogs).toHaveBeenCalledTimes(1);
+  });
+
+  it('undo removes exactly what was added', async () => {
+    await useAppStore.getState().logEpisode(entry(1));
+    const added = await useAppStore.getState().logEpisodes([entry(2), entry(3)]);
+    await useAppStore.getState().removeEpisodeLogs(added!.map(e => e.logId));
+    expect(useAppStore.getState().watchedEpisodes.map(e => e.episodeId)).toEqual([1]);
+  });
+
+  it('reverts and reports null when saving fails', async () => {
+    mocked.saveEpisodeLogs.mockRejectedValueOnce(new Error('disk full'));
+    expect(await useAppStore.getState().logEpisodes([entry(2)])).toBeNull();
+    expect(useAppStore.getState().watchedEpisodes).toEqual([]);
+  });
+});
+
+describe('removals report what they removed', () => {
+  beforeEach(resetStore);
+  const show = { seriesId: 7, name: 'Show', posterPath: null, lastUpdated: '2026-01-01T00:00:00.000Z' };
+
+  it('returns the removed show, or null when there is none', async () => {
+    useAppStore.setState({ currentlyWatching: [show] });
+    expect(await useAppStore.getState().removeFromCurrentlyWatching(7)).toEqual(show);
+    expect(await useAppStore.getState().removeFromCurrentlyWatching(7)).toBeNull();
+  });
+});
+
+describe('preferences', () => {
+  beforeEach(resetStore);
+
+  it('are loaded on hydrate and saved on change', async () => {
+    await useAppStore.getState().hydrate();
+    expect(useAppStore.getState().preferences.watchlistSort).toBe('title');
+    await useAppStore.getState().setPreferences({ logSort: 'rating' });
+    expect(useAppStore.getState().preferences).toEqual({ watchlistSort: 'title', logSort: 'rating' });
+    expect(mocked.savePreferences).toHaveBeenCalledWith({ logSort: 'rating' });
+  });
+
+  it('a failed save does not throw', async () => {
+    mocked.savePreferences.mockRejectedValueOnce(new Error('disk full'));
+    await expect(useAppStore.getState().setPreferences({ logSort: 'title' })).resolves.toBeUndefined();
   });
 });

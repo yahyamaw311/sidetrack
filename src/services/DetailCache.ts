@@ -49,7 +49,7 @@ const readCache = async <T>(key: string): Promise<T | null> => {
       AsyncStorage.removeItem(key).catch(() => {});
       return null;
     }
-    return envelope.data;
+    return envelope.data ?? null;
   } catch (e) {
     console.warn('[DetailCache] read error', e);
     return null;

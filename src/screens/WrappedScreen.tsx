@@ -6,13 +6,14 @@
  * no genres → no genre slide, fewer than 3 ratings → no rating slide, etc.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useQueries } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { FONTS, SPACING } from '../constants/theme';
 import { useAppStore } from '../store/appStore';
-import { tmdbService } from '../services/tmdbService';
+import { tvShowQuery } from '../hooks/tvShowQuery';
+import { shareText } from '../utils/share';
 import {
   availableWrappedYears, buildWrapped, defaultWrappedYear, wrappedShareText, WrappedData,
 } from '../services/WrappedService';
@@ -46,9 +47,7 @@ const useShowPosters = (data: WrappedData | null): PosterMap => {
   const ids = useMemo(() => (data?.topShows ?? []).map(s => s.seriesId), [data]);
   const results = useQueries({
     queries: ids.map(id => ({
-      queryKey: ['tv', id],
-      queryFn: () => tmdbService.getTVShowDetails(id),
-      staleTime: Infinity,
+      ...tvShowQuery(id),
       retry: false,
     })),
   });
@@ -112,7 +111,7 @@ const buildDeck = (
 
   add('intro', `Sidetrack Wrapped ${d.year}. ${d.totalLogs} logs.`, P.intro, 6000,
     () => <IntroSlide d={d} accent={P.intro[2]} years={years} onPickYear={setYear} />);
-  add('numbers', `${d.hours} hours watched. ${d.uniqueMovies} movies, ${d.episodeLogs} episodes.`, P.numbers, 8500,
+  add('numbers', `${d.hours} ${d.hours === 1 ? 'hour' : 'hours'} watched. ${d.uniqueMovies} ${d.uniqueMovies === 1 ? 'movie' : 'movies'}, ${d.episodeLogs} ${d.episodeLogs === 1 ? 'episode' : 'episodes'}.`, P.numbers, 8500,
     () => <NumbersSlide d={d} accent={P.numbers[2]} />);
   if (d.genres.length > 0) {
     add('genres', `Top genre: ${d.genres[0].name}.`, P.genres, 8000, () => <GenresSlide d={d} accent={P.genres[2]} />);
@@ -145,23 +144,9 @@ const SummaryWithControls: React.FC<{ d: WrappedData; posters: PosterMap; onClos
   const { goTo } = useStory();
   const [note, setNote] = useState<string | null>(null);
   const share = useCallback(async () => {
-    const message = wrappedShareText(d);
-    const nav = (typeof navigator !== 'undefined' ? navigator : undefined) as
-      { clipboard?: { writeText: (t: string) => Promise<void> } } | undefined;
-    try {
-      await Share.share({ title: `My ${d.year} on Sidetrack`, message });
-      return;
-    } catch {
-      // Web without a share sheet, or the user's browser blocked it: fall back to the clipboard.
-    }
-    try {
-      if (Platform.OS === 'web' && nav?.clipboard) {
-        await nav.clipboard.writeText(message);
-        setNote('Copied your summary to the clipboard');
-        return;
-      }
-    } catch { /* fall through */ }
-    setNote('Sharing isn\u2019t available here');
+    const result = await shareText(wrappedShareText(d), `My ${d.year} on Sidetrack`);
+    if (result === 'copied') setNote('Copied your summary to the clipboard');
+    else if (result === 'failed') setNote('Sharing isn\u2019t available here');
   }, [d]);
   return <SummarySlide d={d} posters={posters} onShare={share} onReplay={() => goTo(0)} onClose={onClose} shareNote={note} />;
 };

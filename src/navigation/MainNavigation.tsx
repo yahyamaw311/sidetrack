@@ -14,47 +14,46 @@ import { WatchlistScreen } from '../screens/WatchlistScreen';
 import { HistoryScreen } from '../screens/HistoryScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import { WrappedScreen } from '../screens/WrappedScreen';
+import { HistoryPreset } from '../hooks/useHistoryData';
+import { scrollTabToTop } from '../hooks/useScrollToTop';
 import { SearchResult } from '../types';
 import { NetworkBanner } from '../components/NetworkBanner';
 
 type TabRoute = 'Explore' | 'Watchlist' | 'Log' | 'You';
+type TitleRef = { id: number; type: 'tv' | 'movie' };
 
 export const MainNavigation = () => {
   const { height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<TabRoute>('Explore');
-  const [selectedShow, setSelectedShow] = useState<SearchResult | null>(null);
-  const [visibleDetail, setVisibleDetail] = useState<SearchResult | null>(null);
-  const [historyKey] = useState(0);
-  const [showWrapped, setShowWrapped] = useState(false);
   const [mountedTabs, setMountedTabs] = useState<Set<TabRoute>>(new Set(['Explore']));
-  const isAnimating = useRef(false);
+  /** The title shown on top of the tabs, or null. It belongs to the active tab. */
+  const [detail, setDetail] = useState<TitleRef | null>(null);
+  const [showWrapped, setShowWrapped] = useState(false);
 
-  // Detail transition animation
+  // Detail transition animation: 0 = hidden, 1 = shown
   const detailAnim = useRef(new Animated.Value(0)).current;
+  const isClosing = useRef(false);
 
   useEffect(() => {
     return () => detailAnim.stopAnimation();
   }, [detailAnim]);
 
-  // Navigation history stack for back button
-  const navHistory = useRef<Array<{ tab: TabRoute; show: SearchResult | null }>>([]);
-
-  // Ref for the HistoryScreen back handler
+  // Screens with their own internal "back" (drill-down, search) register it here.
   const historyBackRef = useRef<(() => boolean) | null>(null);
-  // Ref for the DiscoveryScreen back handler
   const discoveryBackRef = useRef<(() => boolean) | null>(null);
   // Stable registration callbacks (inline lambdas re-ran child effects every render)
   const registerHistoryBack = useCallback((fn: (() => boolean) | null) => { historyBackRef.current = fn; }, []);
   const registerDiscoveryBack = useCallback((fn: (() => boolean) | null) => { discoveryBackRef.current = fn; }, []);
 
-  const animateDetailIn = useCallback((show: SearchResult) => {
-    setSelectedShow(show);
-    setVisibleDetail(show);
-    isAnimating.current = true;
+  const openDetail = useCallback((id: number, type: 'tv' | 'movie') => {
+    isClosing.current = false;
+    detailAnim.stopAnimation();
     detailAnim.setValue(0);
+    setDetail({ id, type });
     // Defer animation to next frame so the component mounts first
     requestAnimationFrame(() => {
+      if (isClosing.current) return;
       Animated.spring(detailAnim, {
         toValue: 1,
         damping: 26,
@@ -64,13 +63,14 @@ export const MainNavigation = () => {
         restDisplacementThreshold: 0.01,
         restSpeedThreshold: 0.01,
         useNativeDriver: true,
-      }).start(() => { isAnimating.current = false; });
+      }).start();
     });
   }, [detailAnim]);
 
-  const animateDetailOut = useCallback((callback?: () => void) => {
-    if (isAnimating.current) return;
-    isAnimating.current = true;
+  /** Safe at any moment, including while the detail is still opening. */
+  const closeDetail = useCallback(() => {
+    if (isClosing.current) return;
+    isClosing.current = true;
     // Use a critically-damped spring so close feels organic, not clipped
     Animated.spring(detailAnim, {
       toValue: 0,
@@ -81,11 +81,10 @@ export const MainNavigation = () => {
       restDisplacementThreshold: 0.01,
       restSpeedThreshold: 0.01,
       useNativeDriver: true,
-    }).start(() => {
-      setVisibleDetail(null);
-      setSelectedShow(null);
-      isAnimating.current = false;
-      callback?.();
+    }).start(({ finished }) => {
+      if (!finished) return; // another title was opened meanwhile
+      isClosing.current = false;
+      setDetail(null);
     });
   }, [detailAnim]);
 
@@ -93,190 +92,108 @@ export const MainNavigation = () => {
   const handleOpenWrapped = useCallback(() => setShowWrapped(true), []);
   const handleCloseWrapped = useCallback(() => setShowWrapped(false), []);
 
-  const pushHistory = useCallback(() => {
-    navHistory.current.push({ tab: activeTab, show: selectedShow });
-  }, [activeTab, selectedShow]);
-
-  const handleTabChange = (tab: TabRoute) => {
+  const handleTabChange = useCallback((tab: TabRoute) => {
+    Haptics.selectionAsync();
+    if (detail) closeDetail();
 
     if (tab === activeTab) {
-      // Tapping the active tab: reset its internal state; keep the tactile touch light
-      Haptics.selectionAsync();
-      navHistory.current = [];
-      if (visibleDetail) {
-        animateDetailOut();
-      }
-      if (tab === 'Explore') {
-        discoveryBackRef.current?.();
-      } else if (tab === 'Log') {
-        historyBackRef.current?.();
-      }
+      // Tapping the active tab: close the title on top, else go back inside the tab, else scroll to the top
+      if (detail) return;
+      const wentBack = (tab === 'Explore' && discoveryBackRef.current?.()) || (tab === 'Log' && historyBackRef.current?.());
+      if (!wentBack) scrollTabToTop(tab);
       return;
     }
-
-    // Light haptic on a real tab switch for a tactile confirmation
-    Haptics.selectionAsync();
 
     // Lazy-mount the tab on first visit
-    setMountedTabs(prev => {
-      if (prev.has(tab)) return prev;
-      const next = new Set(prev);
-      next.add(tab);
-      return next;
-    });
-    if (visibleDetail) {
-      animateDetailOut(() => {
-        setActiveTab(tab);
-        setSelectedShow(null);
-      });
-      return;
-    }
+    setMountedTabs(prev => (prev.has(tab) ? prev : new Set(prev).add(tab)));
     setActiveTab(tab);
-    setSelectedShow(null);
-  };
+  }, [activeTab, detail, closeDetail]);
 
-  const handleSelectShow = (show: SearchResult) => {
-    if (show.media_type === 'person') return;
-    pushHistory();
-    animateDetailIn(show);
-  };
+  const [logPreset, setLogPreset] = useState<HistoryPreset | null>(null);
+  const openLog = useCallback((preset: HistoryPreset) => {
+    setLogPreset({ ...preset });
+    handleTabChange('Log');
+  }, [handleTabChange]);
+  const goToWatchlist = useCallback(() => handleTabChange('Watchlist'), [handleTabChange]);
+  const goToExplore = useCallback(() => handleTabChange('Explore'), [handleTabChange]);
 
-  const handleSelectFromWatchlist = (id: number, type: 'tv' | 'movie') => {
-    pushHistory();
-    const show: SearchResult = {
-      id,
-      media_type: type,
-      name: type === 'tv' ? '' : undefined,
-      title: type === 'movie' ? '' : undefined,
-      poster_path: null,
-      backdrop_path: null,
-      overview: '',
-      vote_average: 0,
-    };
-    animateDetailIn(show);
-  };
+  const handleSelectShow = useCallback((show: SearchResult) => {
+    if (show.media_type !== 'person') openDetail(show.id, show.media_type);
+  }, [openDetail]);
+  const handleSelectMovieId = useCallback((id: number) => openDetail(id, 'movie'), [openDetail]);
+  const handleSelectShowId = useCallback((id: number) => openDetail(id, 'tv'), [openDetail]);
 
-  const handleSelectFromHistory = (id: number) => {
-    pushHistory();
-    animateDetailIn({
-      id,
-      media_type: 'movie',
-      title: '',
-      poster_path: null,
-      backdrop_path: null,
-      overview: '',
-      vote_average: 0,
-    });
-  };
-
-  const handleSelectShowFromHistory = (id: number) => {
-    pushHistory();
-    animateDetailIn({
-      id,
-      media_type: 'tv',
-      name: '',
-      poster_path: null,
-      backdrop_path: null,
-      overview: '',
-      vote_average: 0,
-    });
-  };
-
-  const handleBack = () => {
-    const prev = navHistory.current.pop();
-    animateDetailOut(() => {
-      if (prev) {
-        setActiveTab(prev.tab);
-        if (prev.show) {
-          // Going back to another detail — animate it in immediately (requestAnimationFrame is already inside animateDetailIn)
-          animateDetailIn(prev.show!);
-        }
-      }
-    });
-  };
-
-  // Android back button handler
+  // Android back button: always undo whatever is on top first
   useEffect(() => {
     const onBackPress = () => {
-      // 1. Close Wrapped overlay first
       if (showWrapped) {
         setShowWrapped(false);
         return true;
       }
-
-      // 2. Let child screens handle their own internal back (drill-down, search, etc.)
-      if (activeTab === 'Log' && historyBackRef.current?.()) {
+      if (detail) {
+        closeDetail();
         return true;
       }
-      if (activeTab === 'Explore' && !selectedShow && discoveryBackRef.current?.()) {
-        return true;
-      }
-
-      // 3. Pop from navigation history with animation
-      if (navHistory.current.length > 0) {
-        const prev = navHistory.current.pop()!;
-        animateDetailOut(() => {
-          setActiveTab(prev.tab);
-          if (prev.show) {
-            animateDetailIn(prev.show!);
-          }
-        });
-        return true;
-      }
-
-      // 4. If we're on a detail view, animate out
-      if (visibleDetail) {
-        animateDetailOut();
-        return true;
-      }
-
-      // 5. If on a non-Explore tab, go back to Explore
+      if (activeTab === 'Log' && historyBackRef.current?.()) return true;
+      if (activeTab === 'Explore' && discoveryBackRef.current?.()) return true;
       if (activeTab !== 'Explore') {
         setActiveTab('Explore');
         return true;
       }
-
-      // 6. Let the system handle it (exit app)
-      return false;
+      return false; // let the system handle it (exit app)
     };
 
     const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
     return () => sub.remove();
-  }, [showWrapped, activeTab, selectedShow, visibleDetail, animateDetailOut, animateDetailIn]);
+  }, [showWrapped, activeTab, detail, closeDetail]);
+
+  /** Visible tab or not; tabs under an open title are also hidden from screen readers. */
+  const tabProps = (tab: TabRoute) => ({
+    style: [styles.tabScreen, activeTab !== tab && styles.tabScreenHidden],
+    accessibilityElementsHidden: !!detail || showWrapped,
+    importantForAccessibility: (detail || showWrapped ? 'no-hide-descendants' : 'auto') as 'no-hide-descendants' | 'auto',
+  });
 
   return (
     <View style={styles.container}>
       <NetworkBanner />
       {/* Tab screens — lazy mounted, each wrapped in its own ErrorBoundary */}
-      <View style={[styles.tabScreen, activeTab !== 'Explore' && styles.tabScreenHidden]}>
+      <View {...tabProps('Explore')}>
         <ErrorBoundary fallbackLabel="Explore">
           <DiscoveryScreen onSelectShow={handleSelectShow} onBackRef={registerDiscoveryBack} />
         </ErrorBoundary>
       </View>
       {mountedTabs.has('Watchlist') && (
-        <View style={[styles.tabScreen, activeTab !== 'Watchlist' && styles.tabScreenHidden]}>
+        <View {...tabProps('Watchlist')}>
           <ErrorBoundary fallbackLabel="Watchlist">
-            <WatchlistScreen onSelectShow={handleSelectFromWatchlist} onNavigateToExplore={() => handleTabChange('Explore')} />
+            <WatchlistScreen onSelectShow={openDetail} onNavigateToExplore={goToExplore} />
           </ErrorBoundary>
         </View>
       )}
       {mountedTabs.has('Log') && (
-        <View style={[styles.tabScreen, activeTab !== 'Log' && styles.tabScreenHidden]}>
+        <View {...tabProps('Log')}>
           <ErrorBoundary fallbackLabel="Watch Log">
-            <HistoryScreen key={historyKey} onSelectMovie={handleSelectFromHistory} onSelectShow={handleSelectShowFromHistory} onOpenWrapped={handleOpenWrapped} onBackRef={registerHistoryBack} />
+            <HistoryScreen
+              onSelectMovie={handleSelectMovieId}
+              onSelectShow={handleSelectShowId}
+              onOpenWrapped={handleOpenWrapped}
+              onNavigateToExplore={goToExplore}
+              onBackRef={registerHistoryBack}
+              preset={logPreset}
+            />
           </ErrorBoundary>
         </View>
       )}
       {mountedTabs.has('You') && (
-        <View style={[styles.tabScreen, activeTab !== 'You' && styles.tabScreenHidden]}>
+        <View {...tabProps('You')}>
           <ErrorBoundary fallbackLabel="Profile">
-            <ProfileScreen onOpenWrapped={handleOpenWrapped} />
+            <ProfileScreen onOpenWrapped={handleOpenWrapped} onOpenLog={openLog} onOpenWatchlist={goToWatchlist} />
           </ErrorBoundary>
         </View>
       )}
 
       {/* Detail overlay — animated slide-up */}
-      {visibleDetail && (
+      {detail && (
         <Animated.View
           style={[
             styles.detailOverlay,
@@ -290,10 +207,10 @@ export const MainNavigation = () => {
             },
           ]}
         >
-          <ErrorBoundary fallbackLabel={visibleDetail.media_type === 'movie' ? 'Movie Detail' : 'Show Detail'}>
-            {visibleDetail.media_type === 'movie'
-              ? <MovieDetail route={{ params: { movieId: visibleDetail.id } }} onBack={handleBack} />
-              : <EpisodeDetail route={{ params: { tvId: visibleDetail.id, seasonNumber: undefined, episodeNumber: undefined } }} onBack={handleBack} />
+          <ErrorBoundary key={`${detail.type}_${detail.id}`} fallbackLabel={detail.type === 'movie' ? 'Movie Detail' : 'Show Detail'}>
+            {detail.type === 'movie'
+              ? <MovieDetail route={{ params: { movieId: detail.id } }} onBack={closeDetail} />
+              : <EpisodeDetail route={{ params: { tvId: detail.id } }} onBack={closeDetail} />
             }
           </ErrorBoundary>
         </Animated.View>

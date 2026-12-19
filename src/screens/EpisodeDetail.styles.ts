@@ -1,6 +1,5 @@
 import { StyleSheet } from 'react-native';
 import { COLORS, FONTS, SPACING, BORDER_RADIUS, LETTER_SPACING } from '../constants/theme';
-import { CONFIG } from '../constants/config';
 
 export const styles = StyleSheet.create({
   container: {
@@ -30,93 +29,14 @@ export const styles = StyleSheet.create({
     fontFamily: FONTS.bodyMedium,
     fontSize: 14,
   },
-  scroll: {
-    flex: 1,
-  },
   backdrop: {
     justifyContent: 'flex-end',
   },
   backdropGradient: {
     ...StyleSheet.absoluteFillObject,
   },
-  backSafe: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 10,
-  },
-  backButton: {
-    margin: SPACING.m,
-    width: 40,
-    height: 40,
-    borderRadius: BORDER_RADIUS.round,
-    backgroundColor: COLORS.overlay.light,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.borderLight,
-  },
-  backdropBottom: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    paddingHorizontal: SPACING.m,
-    paddingBottom: SPACING.l,
-  },
-  episodeTag: {
-    paddingHorizontal: SPACING.s,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.round,
-    backgroundColor: COLORS.primary,
-  },
-  episodeTagText: {
-    color: COLORS.text.inverse,
-    fontFamily: FONTS.heading,
-    fontSize: 12,
-    letterSpacing: LETTER_SPACING.half,
-  },
-  ratingCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: BORDER_RADIUS.round,
-    borderWidth: 2,
-    backgroundColor: COLORS.overlay.medium,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  ratingCircleText: {
-    fontFamily: FONTS.display,
-    fontSize: 16,
-  },
-  imdbBadge: {
-    backgroundColor: COLORS.overlay.dark,
-    borderRadius: BORDER_RADIUS.m,
-    paddingHorizontal: SPACING.s,
-    paddingVertical: SPACING.s,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.imdbBorder,
-    gap: SPACING.xxs,
-  },
-  imdbLabel: {
-    color: COLORS.imdb,
-    fontFamily: FONTS.heading,
-    fontSize: 11,
-    letterSpacing: LETTER_SPACING.wide,
-  },
-  imdbScore: {
-    fontFamily: FONTS.display,
-    fontSize: 22,
-  },
-  imdbVotes: {
-    color: COLORS.text.muted,
-    fontFamily: FONTS.body,
-    fontSize: 9,
-  },
   content: {
     paddingHorizontal: SPACING.m,
-    paddingBottom: CONFIG.LAYOUT.TAB_BAR_FULL_HEIGHT,
     marginTop: -SPACING.m,
   },
   title: {
@@ -124,13 +44,6 @@ export const styles = StyleSheet.create({
     fontFamily: FONTS.display,
     fontSize: 24,
     lineHeight: 30,
-  },
-  showName: {
-    color: COLORS.text.secondary,
-    fontFamily: FONTS.bodyMedium,
-    fontSize: 14,
-    marginTop: SPACING.xxs,
-    marginBottom: SPACING.s,
   },
   metaRow: {
     flexDirection: 'row',
@@ -202,6 +115,10 @@ export const styles = StyleSheet.create({
     color: COLORS.text.primary,
     fontFamily: FONTS.bodyMedium,
     fontSize: 13,
+  },
+  caughtUp: {
+    borderColor: 'transparent',
+    backgroundColor: COLORS.tealMuted,
   },
   actionTextActive: {
     color: COLORS.primary,

@@ -51,7 +51,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({ visible, onClose }) => {
               <View style={styles.bulletItem}>
                 <Text style={styles.bulletPoint}>•</Text>
                 <Text style={styles.bulletText}>
-                  <Text style={styles.boldText}>IMDb & YouTube APIs:</Text> Used for fetching details such as ratings and playing trailer videos.
+                  <Text style={styles.boldText}>OMDb (IMDb ratings) & YouTube:</Text> Used for fetching details such as ratings and playing trailer videos.
                 </Text>
               </View>
             </View>

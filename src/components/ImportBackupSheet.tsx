@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { COLORS, SPACING, BORDER_RADIUS, TYPE } from '../constants/theme';
 import { BackupData, BackupSummary, parseBackup } from '../services/BackupService';
 import { SwipeDismissSheet } from './SwipeDismissSheet';
+import { formatFullDate } from '../utils/format';
 
 interface Props {
   visible: boolean;
@@ -106,7 +107,7 @@ export const ImportBackupSheet: React.FC<Props> = ({ visible, onClose, onImport 
               {s && (
                 <View style={styles.summary} accessibilityRole="summary">
                   <Text style={styles.summaryTitle}>Ready to import</Text>
-                  {s.exportedAt && <Text style={styles.summaryMeta}>Exported {new Date(s.exportedAt).toLocaleString()}</Text>}
+                  {s.exportedAt && <Text style={styles.summaryMeta}>Exported {formatFullDate(s.exportedAt)}</Text>}
                   <SummaryLine icon="film-outline" text={`${s.movieLogs} movie log${s.movieLogs !== 1 ? 's' : ''}`} />
                   <SummaryLine icon="tv-outline" text={`${s.episodeLogs} episode log${s.episodeLogs !== 1 ? 's' : ''}`} />
                   {s.rewatches > 0 && <SummaryLine icon="repeat" color={COLORS.rewatch} text={`${s.rewatches} rewatch${s.rewatches !== 1 ? 'es' : ''} (kept as rewatches)`} />}

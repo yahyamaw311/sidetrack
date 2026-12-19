@@ -10,11 +10,7 @@ import { WatchedMovie, WatchedEpisode } from '../../types';
 import { ShowGroup } from '../../hooks/useHistoryData';
 import { tvStyles } from '../../screens/HistoryScreen.styles';
 import { RewatchBadge } from '../ui/primitives';
-
-const formatDate = (isoDate: string) => {
-  const date = new Date(isoDate);
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-};
+import { formatRuntime, formatShortDate, joinMeta, yearOf } from '../../utils/format';
 
 const renderHalfStars = (rating: number) => {
   const stars = [];
@@ -33,13 +29,13 @@ const renderHalfStars = (rating: number) => {
 interface HistoryMovieRowProps {
   item: WatchedMovie;
   onSelectMovie?: (id: number) => void;
-  onRemoveMovie: (logId: string) => void;
+  onRemoveMovie: (logId: string) => unknown;
   favoriteMovieIds: Set<number>;
   isLoading?: boolean;
 }
 
 export const HistoryMovieRow = React.memo<HistoryMovieRowProps>(({ item, onSelectMovie, onRemoveMovie, favoriteMovieIds, isLoading }) => (
-  <SwipeableRow onDelete={() => onRemoveMovie(item.logId)} isLoading={isLoading}>
+  <SwipeableRow onDelete={() => onRemoveMovie(item.logId)} isLoading={isLoading} itemLabel={item.title}>
     <TouchableOpacity
       style={tvStyles.showCard}
       onPress={() => {
@@ -48,7 +44,7 @@ export const HistoryMovieRow = React.memo<HistoryMovieRowProps>(({ item, onSelec
       }}
       activeOpacity={0.7}
       accessibilityRole="button"
-      accessibilityLabel={`${item.title}${item.rewatch ? ', rewatch' : ''}, rated ${item.rating !== null ? item.rating.toFixed(1) : 'unrated'}, watched ${formatDate(item.watchedDate)}`}
+      accessibilityLabel={`${item.title}${item.rewatch ? ', rewatch' : ''}, rated ${item.rating !== null ? item.rating.toFixed(1) : 'unrated'}, watched ${formatShortDate(item.watchedDate)}`}
       accessibilityHint="Double tap to view details, swipe left to delete"
     >
       {item.posterPath ? (
@@ -65,7 +61,7 @@ export const HistoryMovieRow = React.memo<HistoryMovieRowProps>(({ item, onSelec
       <View style={tvStyles.showInfo}>
         <Text style={tvStyles.showName} numberOfLines={1}>{item.title}</Text>
         <Text style={tvStyles.showMeta}>
-          {item.releaseDate?.split('-')[0]} · {item.runtime}m
+          {joinMeta(yearOf(item.releaseDate), formatRuntime(item.runtime)) || 'Movie'}
         </Text>
         <View style={tvStyles.showBottomRow}>
           {item.rewatch && <RewatchBadge />}
@@ -81,7 +77,7 @@ export const HistoryMovieRow = React.memo<HistoryMovieRowProps>(({ item, onSelec
           {favoriteMovieIds.has(item.movieId) && (
             <Ionicons name="star" size={12} color={COLORS.primary} />
           )}
-          <Text style={tvStyles.showDate}>{formatDate(item.watchedDate)}</Text>
+          <Text style={tvStyles.showDate}>{formatShortDate(item.watchedDate)}</Text>
         </View>
       </View>
 
@@ -139,7 +135,7 @@ export const HistoryShowCard = React.memo<HistoryShowCardProps>(({ item, drillIn
               <Text style={tvStyles.avgRatingText}>{avgRating.toFixed(1)}</Text>
             </View>
           )}
-          <Text style={tvStyles.showDate}>{formatDate(item.latestDate)}</Text>
+          <Text style={tvStyles.showDate}>{formatShortDate(item.latestDate)}</Text>
         </View>
       </View>
 
@@ -150,7 +146,7 @@ export const HistoryShowCard = React.memo<HistoryShowCardProps>(({ item, drillIn
 
 interface HistoryEpisodeRowProps {
   item: WatchedEpisode;
-  onRemoveEpisode: (logId: string) => void;
+  onRemoveEpisode: (logId: string) => unknown;
   openEpisodeEdit: (item: WatchedEpisode) => void;
   favoriteEpisodeIds: Set<number>;
   isLoading?: boolean;
@@ -158,7 +154,7 @@ interface HistoryEpisodeRowProps {
 
 export const HistoryEpisodeRow = React.memo<HistoryEpisodeRowProps>(({ item, onRemoveEpisode, openEpisodeEdit, favoriteEpisodeIds, isLoading }) => {
   return (
-    <SwipeableRow onDelete={() => onRemoveEpisode(item.logId)} height={64} isLoading={isLoading}>
+    <SwipeableRow onDelete={() => onRemoveEpisode(item.logId)} height={64} isLoading={isLoading} itemLabel={`season ${item.seasonNumber} episode ${item.episodeNumber}`}>
       <TouchableOpacity
         style={tvStyles.episodeRow}
         activeOpacity={0.7}
@@ -198,7 +194,7 @@ export const HistoryEpisodeRow = React.memo<HistoryEpisodeRowProps>(({ item, onR
             ) : (
               <Text style={tvStyles.epMetaText}>Not rated</Text>
             )}
-            <Text style={tvStyles.epDateText}>{formatDate(item.watchedDate)}</Text>
+            <Text style={tvStyles.epDateText}>{formatShortDate(item.watchedDate)}</Text>
           </View>
         </View>
 

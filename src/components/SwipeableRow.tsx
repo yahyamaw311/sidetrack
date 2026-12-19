@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { View, Text, Animated, PanResponder, StyleSheet, TouchableOpacity, LayoutAnimation, ActivityIndicator } from 'react-native';
+import { View, Text, Animated, PanResponder, StyleSheet, TouchableOpacity, LayoutAnimation, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { COLORS, FONTS, SPACING, BORDER_RADIUS } from '../constants/theme';
@@ -13,19 +13,25 @@ const FLING_VELOCITY = 0.45;           // px/ms — above this a flick decides d
 
 interface SwipeableRowProps {
     children: React.ReactNode;
-    onDelete: () => void;
+    /** May return a promise; if the row is still there once it settles, it slides back. */
+    onDelete: () => unknown;
     height?: number;
     isLoading?: boolean;
+    /** What gets deleted, for screen readers. */
+    itemLabel?: string;
 }
 
-export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete, height, isLoading }) => {
+export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete, height, isLoading, itemLabel }) => {
     const translateX = useRef(new Animated.Value(0)).current;
     const revealedRef = useRef(false);
     const [measuredHeight, setMeasuredHeight] = useState<number | undefined>(height);
     const isDeleting = useRef(false);
+    const isMounted = useRef(true);
+    const { width: screenWidth } = useWindowDimensions();
 
     useEffect(() => {
-        return () => translateX.stopAnimation();
+        isMounted.current = true;
+        return () => { isMounted.current = false; translateX.stopAnimation(); };
     }, [translateX]);
 
     const snapTo = (value: number, velocity = 0) => {
@@ -50,6 +56,8 @@ export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete,
             onMoveShouldSetPanResponder: (_, gesture) => {
                 return Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.6;
             },
+            // While delete is showing, a tap on the row puts it back.
+            onStartShouldSetPanResponderCapture: () => revealedRef.current,
             onPanResponderGrant: () => {
                 translateX.stopAnimation();
             },
@@ -76,7 +84,8 @@ export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete,
 
                 if (revealedRef.current) {
                     // Already revealed: close on right fling / right drag, else stay open
-                    if (flingRight || gesture.dx > 24) {
+                    const tapped = Math.abs(gesture.dx) < 6 && Math.abs(gesture.dy) < 6;
+                    if (tapped || flingRight || gesture.dx > 24) {
                         revealedRef.current = false;
                         snapTo(0, vx);
                     } else {
@@ -108,12 +117,18 @@ export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete,
         isDeleting.current = true;
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         Animated.timing(translateX, {
-            toValue: -500,
+            toValue: -screenWidth,
             duration: 200,
             useNativeDriver: true,
         }).start(() => {
             LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-            onDelete();
+            Promise.resolve(onDelete()).catch(() => {}).finally(() => {
+                // Still here: the delete failed, so don't leave an empty gap behind.
+                if (!isMounted.current) return;
+                isDeleting.current = false;
+                revealedRef.current = false;
+                snapTo(0);
+            });
         });
     };
 
@@ -139,8 +154,7 @@ export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete,
                         activeOpacity={0.7}
                         disabled={isLoading}
                         accessibilityRole="button"
-                        accessibilityLabel="Delete"
-                        accessibilityHint="Double tap to delete this item"
+                        accessibilityLabel={itemLabel ? `Delete ${itemLabel}` : 'Delete'}
                     >
                         {isLoading ? (
                             <ActivityIndicator color={COLORS.text.primary} size="small" />
@@ -162,7 +176,6 @@ export const SwipeableRow = React.memo<SwipeableRowProps>(({ children, onDelete,
                     const h = e.nativeEvent.layout.height;
                     if (h > 0 && measuredHeight !== h) setMeasuredHeight(h);
                 } : undefined}
-                accessibilityHint="Swipe left to reveal delete button"
             >
                 {children}
             </Animated.View>

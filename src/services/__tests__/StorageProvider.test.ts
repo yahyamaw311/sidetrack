@@ -257,6 +257,60 @@ describe('StorageProvider', () => {
       const list = await StorageProvider.getWatchlist();
       expect(list).toHaveLength(2);
     });
+
+    // Every key/field format shipped so far. Each must load, delete, and STAY deleted.
+    const legacy = { name: 'Old Movie', posterPath: null, addedDate: '2026-03-01T00:00:00.000Z' };
+    it.each([
+      ['Feb 2026: bare id key, seriesId field', '603', { ...legacy, seriesId: 603, itemType: 'movie' }],
+      ['Mar 2026: type_id key, seriesId field', 'movie_603', { ...legacy, seriesId: 603, itemType: 'movie' }],
+      ['Apr 2026: type_id key, itemId field', 'movie_603', { ...legacy, itemId: 603, itemType: 'movie' }],
+      ['Apr 2026: "undefined" key', 'undefined', { ...legacy, itemId: 603, itemType: 'movie' }],
+      ['current: id_type key', '603_movie', { ...legacy, itemId: 603, itemType: 'movie' }],
+    ])('deletes a legacy item for good (%s)', async (_label, key, stored) => {
+      const keep = { ...legacy, seriesId: 7, name: 'Keep me', itemType: 'tv' };
+      store.set(STORAGE_KEYS.WATCHLIST, JSON.stringify({ [key]: stored, 7: keep }));
+
+      const before = await StorageProvider.getWatchlist();
+      expect(before).toContainEqual(expect.objectContaining({ itemId: 603, itemType: 'movie', name: 'Old Movie' }));
+      await StorageProvider.removeFromWatchlist(603, 'movie');
+
+      StorageProvider.__resetMemoryCache(); // app restart
+      await StorageProvider.migrate();
+      const after = await StorageProvider.getWatchlist();
+      expect(after.map(i => i.name)).toEqual(['Keep me']);
+    });
+
+    it('collapses the same title stored under several legacy keys into one item', async () => {
+      store.set(STORAGE_KEYS.WATCHLIST, JSON.stringify({
+        603: { ...legacy, seriesId: 603, itemType: 'movie' },
+        movie_603: { ...legacy, itemId: 603, itemType: 'movie' },
+        '603_movie': { ...legacy, itemId: 603, itemType: 'movie', addedDate: '2026-11-01T00:00:00.000Z' },
+      }));
+      const list = await StorageProvider.getWatchlist();
+      expect(list).toHaveLength(1);
+      expect(list[0].addedDate).toBe('2026-11-01T00:00:00.000Z');
+    });
+
+    it('migration rewrites legacy keys on disk for users already on schema 2', async () => {
+      store.set(STORAGE_KEYS.SCHEMA_VERSION, '2');
+      store.set(STORAGE_KEYS.WATCHLIST, JSON.stringify({ 603: { ...legacy, seriesId: 603, itemType: 'movie' } }));
+      await StorageProvider.migrate();
+      expect(Object.keys(JSON.parse(store.get(STORAGE_KEYS.WATCHLIST)!))).toEqual(['603_movie']);
+    });
+
+    it('a slow read never overwrites a newer write in the cache', async () => {
+      store.set(STORAGE_KEYS.WATCHLIST, JSON.stringify({ '42_tv': makeQueuedItem() }));
+      const old = store.get(STORAGE_KEYS.WATCHLIST)!;
+      let release!: () => void;
+      (AsyncStorage.getItem as jest.Mock).mockImplementationOnce(() => new Promise(res => { release = () => res(old); }));
+
+      const slowRead = StorageProvider.getWatchlist();
+      await StorageProvider.removeFromWatchlist(42, 'tv');
+      release();
+
+      expect(await slowRead).toEqual([]);
+      expect(await StorageProvider.getWatchlist()).toEqual([]);
+    });
   });
 
   // --- Favorites ---
@@ -393,5 +447,34 @@ describe('StorageProvider', () => {
       await StorageProvider.completeOnboarding();
       expect(await StorageProvider.hasCompletedOnboarding()).toBe(true);
     });
+  });
+});
+
+describe('bulk episode logs', () => {
+  it('adds and removes many logs without touching the others', async () => {
+    await StorageProvider.saveEpisodeLog(makeEpisode());
+    await StorageProvider.saveEpisodeLogs([
+      makeEpisode({ logId: 'b', episodeId: 1002 }),
+      makeEpisode({ logId: 'c', episodeId: 1003 }),
+    ]);
+    StorageProvider.__resetMemoryCache();
+    expect(await StorageProvider.getAllWatchedEpisodes()).toHaveLength(3);
+    await StorageProvider.deleteEpisodeLogs(['b', 'c', 'missing']);
+    StorageProvider.__resetMemoryCache();
+    expect((await StorageProvider.getAllWatchedEpisodes()).map(e => e.logId)).toEqual(['ep-log-1']);
+  });
+});
+
+describe('preferences', () => {
+  it('merge changes and survive a restart', async () => {
+    await StorageProvider.savePreferences({ watchlistSort: 'title' });
+    await StorageProvider.savePreferences({ logSort: 'rating' });
+    StorageProvider.__resetMemoryCache();
+    expect(await StorageProvider.getPreferences()).toEqual({ watchlistSort: 'title', logSort: 'rating' });
+  });
+
+  it('fall back to defaults for values this version does not know', async () => {
+    store.set(STORAGE_KEYS.PREFERENCES, JSON.stringify({ watchlistSort: 'by-mood', logSort: 'title' }));
+    expect(await StorageProvider.getPreferences()).toEqual({ watchlistSort: 'newest', logSort: 'title' });
   });
 });

@@ -9,6 +9,7 @@ export const useDiscoveryDimensions = () => {
   const { width } = useWindowDimensions();
   return {
     spotlightWidth: width * CONFIG.LAYOUT.SPOTLIGHT_WIDTH_RATIO,
+    /** Three posters across, with the page margins and gaps taken out. */
     posterWidth: (width - SPACING.m * 2 - SPACING.s * 2) / 3,
   };
 };

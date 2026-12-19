@@ -1,10 +1,9 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   FlatList,
   TouchableOpacity,
-  TextInput,
   LayoutAnimation,
   RefreshControl,
   ScrollView,
@@ -22,30 +21,28 @@ import { Snackbar } from '../components/Snackbar';
 import { WatchedEpisode, LogFormData } from '../types';
 import { applyForm, isLaterWatch } from '../services/logEntries';
 
-import { useHistoryData, UnifiedItem, HistoryMediaType, HistorySortBy } from '../hooks/useHistoryData';
-import { Chip, EmptyState, Segmented } from '../components/ui/primitives';
+import { useScrollToTop } from '../hooks/useScrollToTop';
+import { useHistoryData, HistoryPreset, UnifiedItem, HistoryMediaType, HistorySortBy } from '../hooks/useHistoryData';
+import { Chip, EmptyState, SearchField, Segmented } from '../components/ui/primitives';
+import { useAppStore } from '../store/appStore';
+import { HistorySkeleton } from '../components/history/HistorySkeletons';
+import { HistoryMovieRow, HistoryShowCard, HistoryEpisodeRow } from '../components/history/HistoryItemCards';
+import { styles, tvStyles } from './HistoryScreen.styles';
 
 const SORT_OPTIONS: { value: HistorySortBy; label: string; icon: 'calendar-outline' | 'star-outline' | 'text-outline' }[] = [
   { value: 'date', label: 'Newest', icon: 'calendar-outline' },
   { value: 'rating', label: 'Top rated', icon: 'star-outline' },
   { value: 'title', label: 'A–Z', icon: 'text-outline' },
 ];
-import { useAppStore } from '../store/appStore';
-import { HistorySkeleton } from '../components/history/HistorySkeletons';
-import {
-  HistoryMovieRow,
-  HistoryShowCard,
-  HistoryEpisodeRow
-} from '../components/history/HistoryItemCards';
-import { styles, tvStyles } from './HistoryScreen.styles';
 
 interface HistoryScreenProps {
   onSelectMovie?: (id: number) => void;
   onSelectShow?: (id: number) => void;
   onOpenWrapped?: () => void;
   onBackRef?: (fn: (() => boolean) | null) => void;
-  refreshRef?: (fn: (() => void) | null) => void;
   onNavigateToExplore?: () => void;
+  /** Filters to apply; pass a new object to apply them again. */
+  preset?: HistoryPreset | null;
 }
 
 export const HistoryScreen: React.FC<HistoryScreenProps> = ({
@@ -53,10 +50,11 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   onSelectShow,
   onOpenWrapped,
   onBackRef,
-  refreshRef,
-  onNavigateToExplore
+  onNavigateToExplore,
+  preset,
 }) => {
   const {
+    applyPreset,
     episodes,
     loading,
     refreshing,
@@ -78,7 +76,6 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     handleRemoveEpisode,
     drillIntoShow,
     drillBack,
-    fetchAndSetHistoryData,
     deletingIds,
     snackbar,
     setSnackbar,
@@ -94,18 +91,17 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
     totalRewatches,
   } = useHistoryData();
 
+  const listRef = useRef<FlatList<UnifiedItem>>(null);
+  useScrollToTop('Log', listRef);
+
+  useEffect(() => {
+    if (preset) applyPreset(preset);
+  }, [preset, applyPreset]);
+
   const storeUpdateEpisodeLog = useAppStore(s => s.updateEpisodeLog);
 
   // Episode log being edited (null = sheet closed)
   const [editWatchedEntry, setEditWatchedEntry] = useState<WatchedEpisode | null>(null);
-
-  const silentRefreshRef = useRef(fetchAndSetHistoryData);
-  silentRefreshRef.current = fetchAndSetHistoryData;
-
-  useEffect(() => {
-    if (refreshRef) refreshRef(() => { silentRefreshRef.current(); });
-    return () => { refreshRef?.(null); };
-  }, [refreshRef]);
 
   useEffect(() => {
     if (onBackRef) {
@@ -121,6 +117,47 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
   }, [tvLevel, onBackRef, drillBack]);
 
   const query = searchQuery.trim().toLowerCase();
+  const hasFilters = !!filterGenre || filterMediaType !== 'all' || rewatchesOnly;
+
+  const clearFilters = () => {
+    setFilterGenre(null);
+    setFilterMediaType('all');
+    setRewatchesOnly(false);
+  };
+
+  /** Why the list is empty, most specific reason first, with a way out of it. */
+  const emptyState: React.ComponentProps<typeof EmptyState> = query
+    ? {
+      icon: 'search-outline',
+      title: 'No results',
+      message: `Nothing in your ${showFavoritesOnly ? 'favorites' : 'log'} matches "${searchQuery.trim()}".`,
+      actionLabel: 'Clear search',
+      onAction: () => setSearchQuery(''),
+    }
+    : hasFilters
+      ? {
+        icon: 'filter-outline',
+        title: 'Nothing matches these filters',
+        message: 'Try another type or genre.',
+        actionLabel: 'Clear filters',
+        onAction: clearFilters,
+      }
+      : showFavoritesOnly
+        ? {
+          icon: 'star-outline',
+          title: 'No favorites in your log yet',
+          message: 'Star movies and episodes you have logged to collect them here.',
+          actionLabel: 'Show everything',
+          onAction: () => setShowFavoritesOnly(false),
+        }
+        : {
+          icon: 'albums-outline',
+          title: 'Nothing logged yet',
+          message: 'Movies and episodes you log will appear here, newest first.',
+          actionLabel: onNavigateToExplore ? 'Browse Explore' : undefined,
+          actionIcon: 'compass-outline',
+          onAction: onNavigateToExplore,
+        };
 
   const renderUnifiedItem = useCallback(({ item }: { item: UnifiedItem }) => {
     if (item.type === 'movie') {
@@ -285,28 +322,15 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         </View>
 
 
-        <View style={styles.searchWrap}>
-          <Ionicons name="search" size={16} color={COLORS.text.muted} style={styles.searchIcon} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search movies & shows..."
-            placeholderTextColor={COLORS.text.muted}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            returnKeyType="search"
-            autoCorrect={false}
-            accessibilityLabel="Search watch log"
-            accessibilityHint="Type to filter movies and shows"
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel="Clear search">
-              <Ionicons name="close-circle" size={16} color={COLORS.text.muted} />
-            </TouchableOpacity>
-          )}
-        </View>
+        <SearchField
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search your log..."
+          accessibilityLabel="Search watch log"
+        />
 
         {/* Filters: type → sort → genre */}
-        {!searchQuery.trim() && tvLevel === 'shows' && (
+        {!query && (totalCount > 0 || hasFilters || showFavoritesOnly) && (
           <View style={styles.filterContainer}>
             <Segmented
               style={styles.segmented}
@@ -378,27 +402,10 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
         )}
 
         {unifiedItems.length === 0 ? (
-          <EmptyState
-            style={styles.emptyState}
-            icon={showFavoritesOnly ? 'star-outline' : query ? 'search-outline' : 'albums-outline'}
-            title={showFavoritesOnly ? 'No favorites yet' : query ? 'No results' : (filterGenre || filterMediaType !== 'all' || rewatchesOnly) ? (rewatchesOnly && !filterGenre && filterMediaType === 'all' ? 'No rewatches yet' : 'Nothing matches these filters') : 'Nothing logged yet'}
-            message={showFavoritesOnly
-              ? 'Star movies and episodes to collect them here.'
-              : query
-                ? `No movies or shows matching "${searchQuery.trim()}".`
-                : (filterGenre || filterMediaType !== 'all' || rewatchesOnly)
-                  ? (rewatchesOnly && !filterGenre && filterMediaType === 'all'
-                    ? 'Open a movie or episode you have logged and tap Rewatch to count another watch.'
-                    : 'Try another type or genre.')
-                  : 'Movies and episodes you log will appear here, newest first.'}
-            actionLabel={!showFavoritesOnly && !query && !filterGenre && filterMediaType === 'all' && !rewatchesOnly && onNavigateToExplore ? 'Browse Explore' : (filterGenre || filterMediaType !== 'all' || rewatchesOnly) && !query ? 'Clear filters' : undefined}
-            actionIcon={(filterGenre || filterMediaType !== 'all' || rewatchesOnly) ? 'close-circle-outline' : 'compass-outline'}
-            onAction={(filterGenre || filterMediaType !== 'all' || rewatchesOnly)
-              ? () => { setFilterGenre(null); setFilterMediaType('all'); setRewatchesOnly(false); }
-              : onNavigateToExplore}
-          />
+          <EmptyState style={styles.emptyState} {...emptyState} />
         ) : (
           <FlatList
+            ref={listRef}
             data={unifiedItems}
             renderItem={renderUnifiedItem}
             ListHeaderComponent={
@@ -426,6 +433,7 @@ export const HistoryScreen: React.FC<HistoryScreenProps> = ({
                 onRefresh={handleRefresh}
                 tintColor={COLORS.primary}
                 colors={[COLORS.primary]}
+                progressBackgroundColor={COLORS.card}
               />
             }
           />

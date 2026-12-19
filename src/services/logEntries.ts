@@ -9,7 +9,9 @@
  *   explicitly logs a rewatch. Every rewatch is its own entry, carries
  *   `rewatch: true`, and counts again in totals and stats.
  */
-import { WatchedEpisode, WatchedMovie, LogFormData } from '../types';
+import {
+  CurrentlyWatchingItem, FavoriteMovie, LogFormData, QueuedItem, WatchedEpisode, WatchedMovie,
+} from '../types';
 
 let counter = 0;
 
@@ -94,6 +96,68 @@ export const sanitizeEpisode = (raw: any): WatchedEpisode | null => {
     genres: Array.isArray(raw.genres) ? raw.genres.filter((g: unknown) => typeof g === 'string') : undefined,
     rewatch: raw.rewatch === true,
   };
+};
+
+/** Canonical storage key for a watchlist item. TV and movie ids can collide, so the type is part of it. */
+export const watchlistKey = (itemId: number, itemType: 'tv' | 'movie') => `${itemId}_${itemType}`;
+
+/** Accepts 603 and "603"; null for anything that isn't a usable TMDB id. */
+const toId = (v: unknown): number | null => {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  return isFiniteNumber(n) && n > 0 ? n : null;
+};
+
+const EPOCH = new Date(0).toISOString();
+
+/**
+ * Coerce a watchlist item of any app version into the current shape.
+ * Versions before April 2026 stored the id as `seriesId`, even for movies.
+ */
+export const sanitizeQueued = (raw: any): QueuedItem | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const itemId = toId(raw.itemId) ?? toId(raw.seriesId);
+  if (itemId === null) return null;
+  return {
+    itemId,
+    itemType: raw.itemType === 'movie' ? 'movie' : 'tv',
+    name: typeof raw.name === 'string' && raw.name ? raw.name : 'Untitled',
+    posterPath: typeof raw.posterPath === 'string' ? raw.posterPath : null,
+    addedDate: isValidDate(raw.addedDate) ? raw.addedDate : EPOCH,
+  };
+};
+
+export const sanitizeFavoriteMovie = (raw: any): FavoriteMovie | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const movieId = toId(raw.movieId);
+  if (movieId === null) return null;
+  return {
+    movieId,
+    title: typeof raw.title === 'string' && raw.title ? raw.title : 'Untitled',
+    posterPath: typeof raw.posterPath === 'string' ? raw.posterPath : null,
+    addedDate: isValidDate(raw.addedDate) ? raw.addedDate : EPOCH,
+  };
+};
+
+export const sanitizeWatching = (raw: any): CurrentlyWatchingItem | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const seriesId = toId(raw.seriesId);
+  if (seriesId === null) return null;
+  return {
+    seriesId,
+    name: typeof raw.name === 'string' && raw.name ? raw.name : 'Untitled',
+    posterPath: typeof raw.posterPath === 'string' ? raw.posterPath : null,
+    lastUpdated: isValidDate(raw.lastUpdated) ? raw.lastUpdated : EPOCH,
+  };
+};
+
+/** Index watchlist items by their canonical key; the most recently added duplicate wins. */
+export const indexWatchlist = (items: QueuedItem[]): Record<string, QueuedItem> => {
+  const map: Record<string, QueuedItem> = {};
+  for (const item of items) {
+    const key = watchlistKey(item.itemId, item.itemType);
+    if (!map[key] || toTime(item.addedDate) >= toTime(map[key].addedDate)) map[key] = item;
+  }
+  return map;
 };
 
 /**

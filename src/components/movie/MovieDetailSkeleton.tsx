@@ -1,8 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Animated, useWindowDimensions, TouchableOpacity } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../../constants/theme';
+import { View, Animated, useWindowDimensions } from 'react-native';
+import { DetailTopBar } from '../ui/DetailTopBar';
 import { skelStyles, styles } from '../../screens/MovieDetail.styles';
 
 interface MovieDetailSkeletonProps {
@@ -28,13 +26,7 @@ export const MovieDetailSkeleton: React.FC<MovieDetailSkeletonProps> = ({ onBack
 
   return (
     <View style={styles.container}>
-      {onBack && (
-        <SafeAreaView style={styles.backSafe}>
-          <TouchableOpacity onPress={onBack} style={styles.backButton}>
-            <Ionicons name="chevron-back" size={20} color={COLORS.text.primary} />
-          </TouchableOpacity>
-        </SafeAreaView>
-      )}
+      <DetailTopBar onBack={onBack} />
       <View style={skelStyles.wrapper}>
         <Animated.View style={[skelStyles.backdrop, { opacity: shimmerOpacity, height: height * 0.4 }]} />
         <View style={skelStyles.content}>

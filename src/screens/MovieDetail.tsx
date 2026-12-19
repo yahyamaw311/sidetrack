@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, useState, useCallback } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, ImageBackground, ActivityIndicator, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, ScrollView, TouchableOpacity, ImageBackground, ActivityIndicator, RefreshControl, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 const YoutubePlayer: any = lazy(() => import('react-native-youtube-iframe'));
@@ -8,6 +7,7 @@ import { COLORS, GRADIENTS, getRatingColor } from '../constants/theme';
 import { CONFIG } from '../constants/config';
 import { tmdbService } from '../services/tmdbService';
 import { Snackbar } from '../components/Snackbar';
+import { DetailTopBar } from '../components/ui/DetailTopBar';
 import { LogEntrySheet } from '../components/LogEntrySheet';
 import { TitleDiary, WatchActions } from '../components/diary/TitleDiary';
 import { isLaterWatch } from '../services/logEntries';
@@ -16,6 +16,7 @@ import { FadeImage } from '../components/FadeImage';
 import { CreditList } from '../components/CreditList';
 import { useMovieDetail } from '../hooks/useMovieDetail';
 import { MovieDetailSkeleton } from '../components/movie/MovieDetailSkeleton';
+import { formatRuntime, joinMeta, yearOf } from '../utils/format';
 import { styles } from './MovieDetail.styles';
 
 interface MovieDetailProps {
@@ -30,6 +31,8 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
   const {
     movie,
     loading,
+    refreshing,
+    handleRefresh,
     loadError,
     isFavorite,
     isInWatchlist,
@@ -50,18 +53,13 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
     loadData,
     toggleWatchlist,
     toggleFavorite,
+    share,
   } = useMovieDetail(movieId);
   const [overviewExpanded, setOverviewExpanded] = useState(false);
 
   const handlePlayerStateChange = useCallback((state: string) => {
     if (state === 'ended') setTrailerPlaying(false);
   }, [setTrailerPlaying]);
-
-  const formatRuntime = (mins: number) => {
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    return h > 0 ? `${h}h ${m}m` : `${m}m`;
-  };
 
   if (loading) {
     return <MovieDetailSkeleton onBack={onBack} />;
@@ -77,20 +75,26 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
             <Text style={styles.retryText}>Retry</Text>
           </TouchableOpacity>
         </View>
-        {onBack && (
-          <SafeAreaView style={styles.backSafe}>
-            <TouchableOpacity onPress={onBack} style={styles.backButton} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="chevron-back" size={22} color={COLORS.text.primary} />
-            </TouchableOpacity>
-          </SafeAreaView>
-        )}
+        <DetailTopBar onBack={onBack} />
       </View>
     );
   }
 
   return (
     <View style={styles.container}>
-      <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={COLORS.primary}
+            colors={[COLORS.primary]}
+            progressBackgroundColor={COLORS.card}
+          />
+        }
+      >
         {/* Full-bleed backdrop */}
         <ImageBackground
           source={tmdbService.getImageSource(movie.backdrop_path || movie.poster_path, 'w780')}
@@ -102,14 +106,6 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
             style={styles.backdropGradient}
           />
 
-          {onBack && (
-            <SafeAreaView style={styles.backSafe}>
-              <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                <Ionicons name="chevron-back" size={22} color={COLORS.text.primary} />
-              </TouchableOpacity>
-            </SafeAreaView>
-          )}
-
           {/* Rating badge on backdrop */}
           <View style={styles.backdropRating}>
             {imdbRating ? (
@@ -120,7 +116,7 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
                 </Text>
                 {imdbVotes && <Text style={styles.imdbVotes}>{imdbVotes}</Text>}
               </View>
-            ) : (
+            ) : movie.vote_average > 0 && (
               <View style={[styles.ratingCircle, { borderColor: getRatingColor(movie.vote_average) }]}>
                 <Text style={[styles.ratingCircleText, { color: getRatingColor(movie.vote_average) }]}>
                   {movie.vote_average.toFixed(1)}
@@ -136,11 +132,13 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
 
           {/* Meta line */}
           <View style={styles.metaRow}>
-            <Text style={styles.metaText}>{movie.release_date?.split('-')[0]}</Text>
-            <View style={styles.metaDot} />
-            <Text style={styles.metaText}>{formatRuntime(movie.runtime)}</Text>
-            <View style={styles.metaDot} />
-            <Text style={styles.statusText}>{movie.status}</Text>
+            <Text style={styles.metaText}>
+              {joinMeta(
+                yearOf(movie.release_date),
+                formatRuntime(movie.runtime),
+                movie.status !== 'Released' && movie.status,
+              )}
+            </Text>
           </View>
 
           {/* Genres */}
@@ -261,6 +259,8 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
         </View>
       </ScrollView>
 
+      <DetailTopBar onBack={onBack} onShare={share} />
+
       {/* Log / Rate Modal */}
       <LogEntrySheet
         visible={!!sheet}
@@ -269,7 +269,7 @@ export const MovieDetail: React.FC<MovieDetailProps> = ({ route, onBack }) => {
         watchCount={watchCount}
         subject={{
           title: movie.title,
-          subtitle: [movie.release_date?.split('-')[0], movie.runtime ? formatRuntime(movie.runtime) : null].filter(Boolean).join(' · '),
+          subtitle: joinMeta(yearOf(movie.release_date), formatRuntime(movie.runtime)),
           imagePath: movie.poster_path,
           kind: 'movie',
         }}
